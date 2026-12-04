@@ -1,0 +1,31 @@
+package com.aiassistant.device.data
+
+import android.content.Context
+import org.json.JSONObject
+
+class MemoryManager(context: Context) {
+    private val prefs = context.getSharedPreferences("jarvis_memory_store", Context.MODE_PRIVATE)
+
+    fun saveFact(key: String, fact: String): JSONObject {
+        val cleanKey = key.trim().lowercase().replace(" ", "_")
+        prefs.edit().putString(cleanKey, fact.trim()).apply()
+        return JSONObject().put("status", "remembered").put("key", cleanKey).put("fact", fact)
+    }
+
+    fun deleteFact(key: String): JSONObject {
+        val cleanKey = key.trim().lowercase().replace(" ", "_")
+        prefs.edit().remove(cleanKey).apply()
+        return JSONObject().put("status", "forgotten").put("key", cleanKey)
+    }
+
+    fun getAllFactsFormatted(): String {
+        val all = prefs.all
+        if (all.isEmpty()) return ""
+        return buildString {
+            appendLine("\n--- J.A.R.V.I.S. LONG-TERM MEMORY ABOUT USER ---")
+            all.entries.sortedBy { it.key }.forEach { (k, v) ->
+                appendLine("- $k: $v")
+            }
+        }
+    }
+}

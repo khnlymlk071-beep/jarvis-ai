@@ -1,0 +1,202 @@
+package com.aiassistant.device.service
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.util.Base64
+import android.view.Display
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
+
+class AssistantAccessibilityService : AccessibilityService() {
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+
+    override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (instance === this) instance = null
+    }
+
+    fun dumpScreenTree(): JSONObject {
+        val root = rootInActiveWindow
+            ?: return JSONObject().put("error", "No active window available.")
+        val nodes = JSONArray()
+        collectNodes(root, nodes, depth = 0)
+        return JSONObject().apply {
+            put("packageName", root.packageName?.toString() ?: "")
+            put("elementCount", nodes.length())
+            put("elements", nodes)
+        }
+    }
+
+    private fun collectNodes(node: AccessibilityNodeInfo, out: JSONArray, depth: Int) {
+        if (out.length() >= 120 || depth > 14) return
+        val text = node.text?.toString().orEmpty()
+        val desc = node.contentDescription?.toString().orEmpty()
+        if (text.isNotBlank() || desc.isNotBlank() || node.isClickable || node.isEditable) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            out.put(JSONObject().apply {
+                if (text.isNotBlank()) put("text", text)
+                if (desc.isNotBlank()) put("desc", desc)
+                put("class", node.className?.toString()?.substringAfterLast('.') ?: "")
+                put("clickable", node.isClickable)
+                put("editable", node.isEditable)
+                put("centerX", rect.centerX())
+                put("centerY", rect.centerY())
+            })
+        }
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { child -> collectNodes(child, out, depth + 1) }
+        }
+    }
+
+    fun clickNodeByText(query: String): JSONObject {
+        val root = rootInActiveWindow
+            ?: return JSONObject().put("error", "No active window.")
+        val target = findNodeByText(root, query)
+            ?: return JSONObject().put("error", "No UI element found matching '$query'.")
+
+        var clickable: AccessibilityNodeInfo? = target
+        while (clickable != null && !clickable.isClickable) {
+            clickable = clickable.parent
+        }
+        if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return JSONObject().put("status", "clicked").put("text", query)
+        }
+        val rect = Rect()
+        target.getBoundsInScreen(rect)
+        return tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
+    }
+
+    private fun findNodeByText(node: AccessibilityNodeInfo, query: String): AccessibilityNodeInfo? {
+        val text = node.text?.toString().orEmpty()
+        val desc = node.contentDescription?.toString().orEmpty()
+        if (text.contains(query, ignoreCase = true) || desc.contains(query, ignoreCase = true)) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { child ->
+                findNodeByText(child, query)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    fun tapAt(x: Float, y: Float): JSONObject {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+            .build()
+        val dispatched = dispatchGesture(gesture, null, null)
+        return JSONObject().put("status", if (dispatched) "tapped" else "failed")
+            .put("x", x).put("y", y)
+    }
+
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float): JSONObject {
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 300))
+            .build()
+        val dispatched = dispatchGesture(gesture, null, null)
+        return JSONObject().put("status", if (dispatched) "swiped" else "failed")
+    }
+
+    fun typeIntoFocusedOrEditable(text: String): JSONObject {
+        val root = rootInActiveWindow
+            ?: return JSONObject().put("error", "No active window.")
+        val editable = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: findFirstEditable(root)
+            ?: return JSONObject().put("error", "No editable input field found on screen.")
+
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val ok = editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return JSONObject().put("status", if (ok) "typed" else "failed").put("text", text)
+    }
+
+    private fun findFirstEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isEditable) return node
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { child ->
+                findFirstEditable(child)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    fun performGlobal(action: String): JSONObject {
+        val code = when (action.lowercase()) {
+            "back" -> GLOBAL_ACTION_BACK
+            "home" -> GLOBAL_ACTION_HOME
+            "recents" -> GLOBAL_ACTION_RECENTS
+            "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
+            "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
+            "lock_screen" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_LOCK_SCREEN else -1
+            else -> -1
+        }
+        if (code == -1) return JSONObject().put("error", "Unsupported global action: $action")
+        val ok = performGlobalAction(code)
+        return JSONObject().put("status", if (ok) "performed" else "failed").put("action", action)
+    }
+
+    suspend fun captureScreenVisualBase64(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val deferred = CompletableDeferred<String?>()
+        takeScreenshot(
+            Display.DEFAULT_DISPLAY,
+            mainExecutor,
+            object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    try {
+                        val hwBuf = screenshot.hardwareBuffer
+                        val colorSpace = screenshot.colorSpace
+                        val wrap = Bitmap.wrapHardwareBuffer(hwBuf, colorSpace)
+                        hwBuf.close()
+                        if (wrap == null) {
+                            deferred.complete(null)
+                            return
+                        }
+                        val swBitmap = wrap.copy(Bitmap.Config.ARGB_8888, false)
+                        wrap.recycle()
+                        val stream = ByteArrayOutputStream()
+                        swBitmap.compress(Bitmap.CompressFormat.JPEG, 75, stream)
+                        swBitmap.recycle()
+                        deferred.complete(Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP))
+                    } catch (e: Exception) {
+                        deferred.complete(null)
+                    }
+                }
+                override fun onFailure(errorCode: Int) {
+                    deferred.complete(null)
+                }
+            }
+        )
+        return withTimeoutOrNull(8_000L) { deferred.await() }
+    }
+
+    companion object {
+        @Volatile
+        var instance: AssistantAccessibilityService? = null
+    }
+}
