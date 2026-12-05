@@ -35,7 +35,7 @@ class DeviceControlTool(private val context: Context) {
 
         return JSONObject().apply {
             put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
-            put("androidVersion", Build.RELEASE)
+            put("androidVersion", Build.VERSION.RELEASE)
             put("batteryPercent", batteryPct)
             put("wifiConnected", wifiConnected)
             put("mediaVolume", "$mediaVol/$maxVol")

@@ -89,8 +89,7 @@ class GeminiAgentEngine(
         })
 
         val toolDeclarations = toolRegistry.getFunctionDeclarations()
-        val enrichedPrompt = "Your name is ${prefs.assistantName}. If the user only calls your name without a request, reply briefly in character (e.g. 'כן אדוני?' / 'לשירותך, בוס.').
-" + systemPrompt + memoryManager.getAllFactsFormatted()
+        val enrichedPrompt = "Your name is ${prefs.assistantName}. If the user only calls your name without a request, reply briefly in character (e.g. 'כן אדוני?' / 'לשירותך, בוס.').\n" + systemPrompt + memoryManager.getAllFactsFormatted()
 
         for (step in 1..maxSteps) {
             val responseResult = apiClient.generateContent(

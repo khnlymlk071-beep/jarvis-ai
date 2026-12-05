@@ -36,7 +36,7 @@ class AssistantNotificationListenerService : NotificationListenerService() {
         if (title.isBlank() && text.isBlank()) return
 
         val replyAction = sbn.notification.actions?.firstOrNull { action ->
-            action.remoteInputs != null && action.remoteInputs.isNotEmpty()
+            action.remoteInputs?.isNotEmpty() == true
         }
 
         val item = NotificationItem(
@@ -71,12 +71,8 @@ class AssistantNotificationListenerService : NotificationListenerService() {
     ) {
         val memory = MemoryManager(context).getAllFactsFormatted()
         val prompt =
-            "You are ${prefs.assistantName}, replying on Google Chat while the user is unavailable.
-" +
-            "Sender: ${item.title}
-Message: ${item.text}
-$memory
-" +
+            "You are ${prefs.assistantName}, replying on Google Chat while the user is unavailable.\n" +
+            "Sender: ${item.title}\nMessage: ${item.text}\n$memory\n" +
             "If this message is a question you can helpfully and safely answer (or politely say the user is unavailable and offer to pass a message), " +
             "write ONLY the exact short reply text to send in the chat (mentioning briefly you are their AI assistant). " +
             "If no reply is needed (e.g. a reaction, spam, or system notice), reply with exactly: SKIP"
