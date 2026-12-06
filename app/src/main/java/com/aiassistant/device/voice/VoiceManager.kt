@@ -135,9 +135,9 @@ class VoiceManager(context: Context) {
                 } else {
                     val first = fetchGeminiTtsAudio(sentences.first(), key, vName)
                     val restText = sentences.drop(1).joinToString(" ")
-                    val restDeferred = kotlinx.coroutines.async { fetchGeminiTtsAudio(restText, key, vName) }
+                    val restDeferred = async { fetchGeminiTtsAudio(restText, key, vName) }
                     if (first != null) {
-                        val firstDone = kotlinx.coroutines.CompletableDeferred<Unit>()
+                        val firstDone = CompletableDeferred<Unit>()
                         withContext(Dispatchers.Main) { playMp3File(first) { firstDone.complete(Unit) } }
                         firstDone.await()
                         val second = restDeferred.await()
