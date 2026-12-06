@@ -245,6 +245,10 @@ class ToolRegistry(
         put(decl("list_installed_apps", "List installed launchable apps on the device.", mapOf(
             "query" to prop("string", "Optional filter by app name")
         )))
+        put(decl("open_split_screen", "Open two apps side-by-side in Android Split Screen (requires Accessibility Service).", mapOf(
+            "app1" to prop("string", "First app name or package, e.g. YouTube"),
+            "app2" to prop("string", "Second app name or package, e.g. TikTok")
+        ), listOf("app1", "app2")))
         put(decl("launch_app", "Launch an installed app by name or package name.", mapOf(
             "app_name_or_package" to prop("string", "App label or package name")
         ), listOf("app_name_or_package")))
@@ -316,6 +320,7 @@ class ToolRegistry(
     }
 
     suspend fun executeTool(name: String, args: JSONObject): ToolExecutionResult {
+        memoryManager.logAgentEvent("Tool:$name", args.toString())
         return try {
             when (name) {
                 "get_current_location" -> ToolExecutionResult(locationTool.getCurrentLocation())
@@ -371,6 +376,7 @@ class ToolRegistry(
                     shellTool.runCommand(args.getString("command"), args.optBoolean("use_root", false))
                 )
                 "list_installed_apps" -> ToolExecutionResult(appLauncherTool.listApps(args.optString("query", "")))
+                "open_split_screen" -> ToolExecutionResult(appLauncherTool.launchSplitScreen(args.getString("app1"), args.getString("app2")))
                 "launch_app" -> ToolExecutionResult(appLauncherTool.launchApp(args.getString("app_name_or_package")))
                 "open_url" -> ToolExecutionResult(deviceControlTool.openUrl(args.getString("url")))
                 "screen_take_screenshot" -> {

@@ -102,6 +102,12 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
             actions = {
                 FilterChip(
                     selected = false,
+                    onClick = { viewModel.triggerAgentCouncilNow() },
+                    label = { Text("ישיבה") },
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+                FilterChip(
+                    selected = false,
                     onClick = { viewModel.triggerMorningBriefing() },
                     label = { Text("תדרוך") },
                     modifier = Modifier.padding(end = 4.dp)

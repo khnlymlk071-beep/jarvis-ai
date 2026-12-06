@@ -77,6 +77,15 @@ class VoiceManager(context: Context) {
         }
     }
 
+    fun preWarmCommonPhrases() {
+        val key = prefs.getPrimaryApiKey()
+        if (key.isBlank()) return
+        val voice = prefs.liveVoiceName
+        listOf("בוצע, אדוני.", "כן אדוני?", "פותח, אדוני.").forEach { phrase ->
+            fetchGeminiTtsAudio(phrase, key, voice)
+        }
+    }
+
     fun randomWakeAck(assistantName: String): String {
         val replies = listOf(
             "כן אדוני?",
@@ -148,6 +157,12 @@ class VoiceManager(context: Context) {
     }
 
     private fun fetchGeminiTtsAudio(text: String, apiKey: String, voiceName: String): File? {
+        val vName = voiceName.ifBlank { "Enceladus" }
+        val cacheDir = File(appContext.cacheDir, "tts_cache").apply { if (!exists()) mkdirs() }
+        val cachedFile = File(cacheDir, "tts_${vName}_${text.trim().hashCode()}.wav")
+        if (cachedFile.exists() && cachedFile.length() > 256) {
+            return cachedFile
+        }
         val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
         for (ttsModel in models) {
             try {
@@ -181,9 +196,8 @@ class VoiceManager(context: Context) {
                     if (raw.isBlank()) return@use
                     val b64 = extractAudioBase64(JSONObject(raw)) ?: return@use
                     val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                    val outFile = File(appContext.cacheDir, "gemini_tts.wav")
-                    outFile.writeBytes(bytes)
-                    return outFile
+                    cachedFile.writeBytes(bytes)
+                    return cachedFile
                 }
             } catch (_: Throwable) {
             }

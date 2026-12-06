@@ -172,6 +172,17 @@ class GeminiAgentEngine(
                 }
             }
 
+            val instantActionTools = setOf(
+                "launch_app", "open_split_screen", "open_url", "toggle_flashlight", "adjust_volume",
+                "set_brightness", "screen_click_text", "screen_tap", "screen_type", "screen_swipe"
+            )
+            if (maxSteps <= 6 && results.size == 1) {
+                val (onlyCall, onlyRes) = results[0]
+                if (!onlyRes.json.has("error") && instantActionTools.contains(onlyCall.name)) {
+                    return Result.success("בוצע, אדוני.")
+                }
+            }
+
             conversationHistory.put(JSONObject().apply {
                 put("role", "user")
                 put("parts", responseParts)

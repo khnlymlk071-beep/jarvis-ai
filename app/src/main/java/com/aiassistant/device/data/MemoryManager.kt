@@ -4,6 +4,16 @@ import android.content.Context
 import org.json.JSONObject
 
 class MemoryManager(context: Context) {
+    private val telemetryPrefs = context.getSharedPreferences("jarvis_telemetry_store", Context.MODE_PRIVATE)
+
+    fun logAgentEvent(agent: String, detail: String) {
+        val prev = telemetryPrefs.getString("events", "") ?: ""
+        val ts = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+        val lines = (prev.lines().filter { it.isNotBlank() } + "[$ts] $agent: ${detail.take(140)}").takeLast(30)
+        telemetryPrefs.edit().putString("events", lines.joinToString("\n")).apply()
+    }
+
+    fun getDailyTelemetry(): String = telemetryPrefs.getString("events", "") ?: ""
     private val prefs = context.getSharedPreferences("jarvis_memory_store", Context.MODE_PRIVATE)
 
     fun saveFact(key: String, fact: String): JSONObject {

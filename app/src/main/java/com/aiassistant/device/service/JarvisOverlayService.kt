@@ -115,6 +115,71 @@ class JarvisOverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 }
 
+class DailyCouncilReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val prefs = PreferencesManager(context)
+        val memory = MemoryManager(context)
+        val apiKey = prefs.getPrimaryApiKey()
+        if (apiKey.isBlank()) return
+
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val telemetry = memory.getDailyTelemetry().ifBlank { "No major errors logged today." }
+                val prompt = "DAILY 22:00-22:15 AGENT COUNCIL MEETING. Participants: Lead Architect (Gemini Pro), Speech-to-Text Converter Agent, 10 App Specialist Agents (YouTube, TikTok, Gemini, DDMusic, Google Chat, Files, Play Store, Maps, Google, Settings), and Split-Screen Agent. Telemetry: $telemetry. Saved playbooks: ${memory.getAllFactsFormatted()}. Simulate a roundtable where each active agent reports what worked, what felt slow or failed today, and synthesize concrete improved agent rules in Hebrew."
+                val contents = org.json.JSONArray().put(org.json.JSONObject().apply {
+                    put("role", "user")
+                    put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))
+                })
+                val res = com.aiassistant.device.agent.GeminiApiClient().generateContent(
+                    apiKey = apiKey,
+                    model = prefs.seniorAdvisorModel,
+                    systemInstruction = "You are the Lead AI Architect running the 22:00 daily agent council. Improve agent coordination and speed.",
+                    contents = contents,
+                    tools = org.json.JSONArray(),
+                    disableThinking = false
+                )
+                res.onSuccess { resp ->
+                    val summary = resp.text?.trim().orEmpty()
+                    if (summary.isNotBlank()) {
+                        memory.saveFact("daily_council_improvements", summary.take(1500))
+                        VoiceManager(context).speak("ישיבת הסוכנים היומית של שעה עשר הסתיימה, אדוני. הטמעתי שיפורים לביצועים של מחר.")
+                    }
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    companion object {
+        fun scheduleDailyAt2200(context: Context) {
+            try {
+                val am = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+                val intent = Intent(context, DailyCouncilReceiver::class.java)
+                val pi = android.app.PendingIntent.getBroadcast(
+                    context, 2200, intent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                )
+                val cal = java.util.Calendar.getInstance().apply {
+                    set(java.util.Calendar.HOUR_OF_DAY, 22)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    if (timeInMillis <= System.currentTimeMillis()) {
+                        add(java.util.Calendar.DAY_OF_YEAR, 1)
+                    }
+                }
+                am.setInexactRepeating(
+                    android.app.AlarmManager.RTC_WAKEUP,
+                    cal.timeInMillis,
+                    android.app.AlarmManager.INTERVAL_DAY,
+                    pi
+                )
+            } catch (_: Throwable) {}
+        }
+    }
+}
+
 class MorningBriefingReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_POWER_DISCONNECTED) {

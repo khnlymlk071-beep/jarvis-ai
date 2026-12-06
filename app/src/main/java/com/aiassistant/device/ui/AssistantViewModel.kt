@@ -70,7 +70,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var liveClient: GeminiLiveClient? = null
 
     init {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { apiClient.preWarm() }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { apiClient.preWarm(); voiceManager.preWarmCommonPhrases() }
+        com.aiassistant.device.service.DailyCouncilReceiver.scheduleDailyAt2200(getApplication())
         startProactiveMonitoring()
     }
 
@@ -235,6 +236,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 350L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 300L)
             }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -469,8 +472,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             listOf("גוגל", "google") to "SPECIALIST AGENT: Google App (com.google.android.googlequicksearchbox) — Web search and assistant cards.",
             listOf("הגדרות", "settings") to "SPECIALIST AGENT: Android Settings (com.android.settings) — Toggle Wi-Fi, Bluetooth, permissions, display, and system controls."
         )
-        return specialists.firstOrNull { (keys, _) -> keys.any { q.contains(it) } }?.second
-            ?: "SPECIALIST AGENT: Google Live Search — For weather, news, security updates, facts, or general questions, immediately call web_search_grounding and answer in 1-2 crisp sentences."
+        val matched = specialists.filter { (keys, _) -> keys.any { q.contains(it) } }.map { it.second }
+        return if (matched.isNotEmpty()) {
+            val extra = if (matched.size > 1 || q.contains("מפוצל")) "\nCOORDINATOR: Multiple apps requested! Use open_split_screen or coordinate these specialist agents together seamlessly." else ""
+            matched.joinToString("\n") + extra
+        } else {
+            "SPECIALIST AGENT: Google Live Search — For weather, news, security updates, facts, or general questions, immediately call web_search_grounding and answer in 1-2 crisp sentences."
+        }
     }
 
     private fun isMultiStepTaskRequest(input: String): Boolean {
@@ -507,6 +515,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             "מוזיקה" to "DDMusic", "נגן מוזיקה" to "DDMusic", "ddmusic" to "DDMusic",
             "גוגל" to "Google", "google" to "Google"
         )
+        if (q.contains("מפוצל") || q.contains("split screen")) {
+            val foundApps = appAliases.entries.filter { q.contains(it.key) }.map { it.value }.distinct()
+            if (foundApps.size >= 2) {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool(
+                        "open_split_screen",
+                        org.json.JSONObject().put("app1", foundApps[0]).put("app2", foundApps[1])
+                    )
+                }
+                return "פותח מסך מפוצל: ${foundApps[0]} ו-${foundApps[1]}, אדוני."
+            }
+        }
         if (q.startsWith("פתח ") || q.startsWith("תפתח ") || q.startsWith("הפעל ") || q.startsWith("open ")) {
             val rawTarget = q.removePrefix("פתח ").removePrefix("תפתח ").removePrefix("הפעל ").removePrefix("open ").removePrefix("את ").trim()
             val mapped = appAliases.entries.firstOrNull { rawTarget.contains(it.key) }?.value ?: rawTarget
@@ -553,6 +573,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
             else -> null
         }
+    }
+
+    fun triggerAgentCouncilNow() {
+        val telemetry = memoryManager.getDailyTelemetry().ifBlank { "אין שגיאות רשומות היום." }
+        sendMessage(
+            "כנס עכשיו ישיבת סוכנים (כמו ישיבת 22:00–22:15): שמע דיווח קצר מכל סוכן פעיל (ממיר דיבור, 10 סוכני האפליקציות, סוכן Google Chat, וסוכן מסך מפוצל) על עבודתו היום לפי הנתונים ($telemetry), נהל דיון ביניהם, ושמור ב-save_memory כללים משופרים למחר."
+        )
     }
 
     fun triggerMorningBriefing() {
