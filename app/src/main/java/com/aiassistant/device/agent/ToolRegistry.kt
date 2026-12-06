@@ -188,7 +188,7 @@ class ToolRegistry(
             "model" to prop("string", "Optional model, e.g. gemini-3.5-flash-lite or gemini-2.5-pro")
         ), listOf("goal")))
         put(decl("run_parallel_agents", "Spawn up to 4 independent AI sub-agents in parallel so each handles one task simultaneously (e.g. one checks web, one checks notifications, one plans with gemini-2.5-pro) for maximum speed.", mapOf(
-            "tasks_json" to prop("string", "JSON array of tasks, e.g. [{"role":"web","goal":"...","model":"gemini-3.5-flash-lite"}]")
+            "tasks_json" to prop("string", "JSON array of tasks, e.g. [{'role':'web','goal':'...','model':'gemini-3.5-flash-lite'}]")
         ), listOf("tasks_json")))
         put(decl("open_play_store", "Open Google Play Store to a specific app package or search query to download an app.", mapOf(
             "query_or_package" to prop("string", "App name to search or exact package name like com.whatsapp")
