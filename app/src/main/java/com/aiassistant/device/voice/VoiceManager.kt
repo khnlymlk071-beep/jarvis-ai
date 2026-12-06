@@ -181,7 +181,7 @@ class VoiceManager(context: Context) {
                     if (raw.isBlank()) return@use
                     val b64 = extractAudioBase64(JSONObject(raw)) ?: return@use
                     val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                    val outFile = File(context.cacheDir, "gemini_tts.wav")
+                    val outFile = File(appContext.cacheDir, "gemini_tts.wav")
                     outFile.writeBytes(bytes)
                     return outFile
                 }

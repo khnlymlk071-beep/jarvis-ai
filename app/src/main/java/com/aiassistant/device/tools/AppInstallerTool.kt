@@ -43,7 +43,7 @@ class AppInstallerTool(private val context: Context) {
     suspend fun downloadAndInstallApk(apkUrl: String): JSONObject = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder().url(apkUrl).build()
-            val apkFile = File(appContext.cacheDir, "downloaded_app.apk")
+            val apkFile = File(context.cacheDir, "downloaded_app.apk")
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext JSONObject().put("error", "Download failed (${response.code})")
