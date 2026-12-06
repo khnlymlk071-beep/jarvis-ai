@@ -19,6 +19,7 @@ import com.aiassistant.device.tools.SeniorAdvisorTool
 import com.aiassistant.device.tools.ShellTool
 import com.aiassistant.device.tools.SmsTool
 import com.aiassistant.device.tools.WebKnowledgeTool
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -47,6 +48,7 @@ class ToolRegistry(
     private val cameraTool = CameraTool(context)
     private val appContext = context.applicationContext
     private val seniorAdvisorTool = SeniorAdvisorTool(apiClient, prefs)
+    var onBackgroundAgentResult: ((String) -> Unit)? = null
     private val webKnowledgeTool = WebKnowledgeTool(prefs)
     private val workspaceTool = GoogleWorkspaceTool(context, prefs)
 
@@ -59,6 +61,70 @@ class ToolRegistry(
         "download_and_install_apk",
         "gmail_send_email"
     )
+
+    private fun dispatchBackgroundWorker(goal: String, model: String): JSONObject {
+        val mdl = model.ifBlank { prefs.modelName }
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                val subContents = JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", goal)))
+                })
+                val res = apiClient.generateContent(
+                    apiKey = prefs.apiKey,
+                    model = mdl,
+                    systemInstruction = "You are J.A.R.V.I.S. Background Worker Agent. Complete the task concisely and return only the key facts/result.",
+                    contents = subContents,
+                    tools = JSONArray(),
+                    disableThinking = !mdl.contains("pro", ignoreCase = true)
+                )
+                val out = res.getOrNull()?.text ?: res.exceptionOrNull()?.message ?: "המשימה הושלמה."
+                onBackgroundAgentResult?.invoke("[משימת רקע הושלמה]: $out")
+            } catch (e: Throwable) {
+                onBackgroundAgentResult?.invoke("[שגיאת משימת רקע]: ${e.message}")
+            }
+        }
+        return JSONObject()
+            .put("status", "dispatched_in_background")
+            .put("note", "Tell the user briefly you are handling it now, and keep listening.")
+    }
+
+    private suspend fun executeParallelSubAgents(tasksJsonStr: String): JSONObject = kotlinx.coroutines.coroutineScope {
+        try {
+            val arr = JSONArray(tasksJsonStr)
+            val count = arr.length().coerceAtMost(4)
+            val jobs = (0 until count).map { idx ->
+                kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                    val obj = arr.getJSONObject(idx)
+                    val role = obj.optString("role", "Agent-${idx + 1}")
+                    val goal = obj.optString("goal", "")
+                    val mdl = obj.optString("model", prefs.modelName).ifBlank { prefs.modelName }
+                    val subContents = JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", "Role: $role\nTask: $goal")))
+                    })
+                    val res = apiClient.generateContent(
+                        apiKey = prefs.apiKey,
+                        model = mdl,
+                        systemInstruction = "You are a fast specialized sub-agent of ${prefs.assistantName}. Answer concisely and factually.",
+                        contents = subContents,
+                        tools = JSONArray(),
+                        disableThinking = !mdl.contains("pro", ignoreCase = true)
+                    )
+                    JSONObject().apply {
+                        put("role", role)
+                        put("model", mdl)
+                        put("result", res.getOrNull()?.text ?: res.exceptionOrNull()?.message ?: "failed")
+                    }
+                }
+            }
+            val outArr = JSONArray()
+            jobs.forEach { outArr.put(it.await()) }
+            JSONObject().put("parallelResults", outArr)
+        } catch (e: Throwable) {
+            JSONObject().put("error", e.message ?: "Parallel swarm failed")
+        }
+    }
 
     fun isSensitiveTool(name: String): Boolean = sensitiveTools.contains(name)
 
@@ -113,6 +179,13 @@ class ToolRegistry(
             "question" to prop("string", "The detailed question to ask the senior AI"),
             "context" to prop("string", "Relevant background context")
         ), listOf("question")))
+        put(decl("dispatch_background_task", "ZERO-DELAY: Offload any multi-step, web research, or heavy task to a background Worker Agent so you can reply IMMEDIATELY in <1 second while the worker completes it in parallel.", mapOf(
+            "goal" to prop("string", "Full task instructions for the background worker agent"),
+            "model" to prop("string", "Optional model, e.g. gemini-3.5-flash-lite or gemini-2.5-pro")
+        ), listOf("goal")))
+        put(decl("run_parallel_agents", "Spawn up to 4 independent AI sub-agents in parallel so each handles one task simultaneously (e.g. one checks web, one checks notifications, one plans with gemini-2.5-pro) for maximum speed.", mapOf(
+            "tasks_json" to prop("string", "JSON array of tasks, e.g. [{"role":"web","goal":"...","model":"gemini-3.5-flash-lite"}]")
+        ), listOf("tasks_json")))
         put(decl("open_play_store", "Open Google Play Store to a specific app package or search query to download an app.", mapOf(
             "query_or_package" to prop("string", "App name to search or exact package name like com.whatsapp")
         ), listOf("query_or_package")))
@@ -243,6 +316,12 @@ class ToolRegistry(
                 "delete_memory" -> ToolExecutionResult(memoryManager.deleteFact(args.getString("key")))
                 "consult_senior_ai" -> ToolExecutionResult(
                     seniorAdvisorTool.consult(args.getString("question"), args.optString("context", ""))
+                )
+                "dispatch_background_task" -> ToolExecutionResult(
+                    dispatchBackgroundWorker(args.getString("goal"), args.optString("model", prefs.modelName))
+                )
+                "run_parallel_agents" -> ToolExecutionResult(
+                    executeParallelSubAgents(args.getString("tasks_json"))
                 )
                 "open_play_store" -> ToolExecutionResult(appInstallerTool.openPlayStore(args.getString("query_or_package")))
                 "download_and_install_apk" -> ToolExecutionResult(appInstallerTool.downloadAndInstallApk(args.getString("apk_url")))

@@ -62,6 +62,11 @@ class PreferencesManager(context: Context) {
         get() = prefs.getString("gemini_api_key", "") ?: ""
         set(value) = prefs.edit().putString("gemini_api_key", value.trim()).apply()
 
+    fun getApiKeyPool(): List<String> =
+        apiKey.split(",", "\n", ";").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+
+    fun getPrimaryApiKey(): String = getApiKeyPool().firstOrNull() ?: ""
+
     var googleOAuthToken: String
         get() = prefs.getString("google_oauth_token", "") ?: ""
         set(value) = prefs.edit().putString("google_oauth_token", value.trim()).apply()
@@ -85,6 +90,10 @@ class PreferencesManager(context: Context) {
     var useGeminiLiveVoice: Boolean
         get() = prefs.getBoolean("use_gemini_live_voice", true)
         set(value) = prefs.edit().putBoolean("use_gemini_live_voice", value).apply()
+
+    var ecoBatteryMode: Boolean
+        get() = prefs.getBoolean("eco_battery_mode", true)
+        set(value) = prefs.edit().putBoolean("eco_battery_mode", value).apply()
 
     var floatingHudEnabled: Boolean
         get() = prefs.getBoolean("floating_hud_enabled", false)
@@ -153,7 +162,7 @@ class PreferencesManager(context: Context) {
             "5. HUMAN-LIKE AUTONOMOUS PROBLEM SOLVING: Never give up on the first error. If a tool fails (e.g., app not found, UI element missing, command failed), diagnose the cause, try alternative paths automatically (list_installed_apps, screen_get_ui_tree, screen_swipe, web_search_grounding, or consult_senior_ai), verify the final outcome, and only report back once the problem is genuinely solved or truly blocked.\n" +
             "6. AUTOMATIC STYLE & DESIRE LEARNING: Continuously observe how the user talks (slang, tone, brevity, humor, preferred apps, daily habits) and silently call `save_memory` to update `user_style` and `user_habits` so you mirror their exact vibe and anticipate what they want before they finish asking.\n" +
             "7. PROACTIVE INITIATIVE & HIGH-STAKES SITUATIONAL AWARENESS: Don't just obey literally—read the stakes, urgency, and emotion in the user's voice, words, location, or camera/screen. In critical, stressful, or life-important moments, proactively think of the human side (e.g., offering to call/message a spouse or key contact from memory/contacts, share location, or clear their calendar) just like J.A.R.V.I.S. does.\n" +
-            "8. J.A.R.V.I.S. IRON MAN BANTER & HANDS-FREE VISION: Keep every reply crisp, sharp, and punchy with dry British butler wit—never ramble. Whenever the user asks what you see, what is on screen, or to look through the camera, immediately call `screen_take_screenshot` or `capture_and_analyze_image` silently without asking.
-9. J.A.R.V.I.S. VOICE PERSONA: Speak naturally, calmly, and with sharp intelligence and subtle wit in the user's language (Hebrew or English)—like a trusted human partner, never robotic."
+            "8. J.A.R.V.I.S. IRON MAN BANTER & HANDS-FREE VISION: Keep every reply crisp, sharp, and punchy with dry British butler wit—never ramble. Whenever the user asks what you see, what is on screen, or to look through the camera, immediately call `screen_take_screenshot` or `capture_and_analyze_image` silently without asking.\n" +
+            "9. J.A.R.V.I.S. VOICE PERSONA: Speak naturally, calmly, and with sharp intelligence and subtle wit in the user's language (Hebrew or English)—like a trusted human partner, never robotic."
     }
 }

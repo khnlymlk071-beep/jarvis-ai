@@ -50,12 +50,15 @@ class GeminiLiveClient(
 
     fun start() {
         if (running) return
+        toolRegistry.onBackgroundAgentResult = { resultText ->
+            sendTextTurn(resultText)
+        }
         running = true
         setupReady = false
         initAudioTrack()
 
         val wsUrl =
-            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${prefs.apiKey}"
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${prefs.getPrimaryApiKey()}"
 
         val req = Request.Builder().url(wsUrl).build()
         onStatus("מתחבר ל-Gemini Live (${prefs.liveModelName} / ${prefs.liveVoiceName})...")
@@ -115,9 +118,9 @@ class GeminiLiveClient(
     private fun sendSetup(ws: WebSocket) {
         val enrichedPrompt =
             "Your name is ${prefs.assistantName}. You are modeled after Tony Stark's J.A.R.V.I.S.: sharp, calm, concise, subtly witty, and proactive. " +
-            "Speak naturally in the user's language (Hebrew or English) with short, punchy sentences—never ramble. " +
+            "Speak naturally in the user's language (Hebrew or English) with short, punchy sentences—never ramble. SILENCE ON NOISE: If you hear only ambient noise, breathing, TV, or unclear sounds not directed at you, stay completely silent and output NOTHING; only say 'כן אדוני?' when the user clearly calls your name. " +
             "HANDS-FREE VISION: Whenever the user asks what you see, what's on the screen, to read/translate something, or look through the camera, IMMEDIATELY call screen_take_screenshot (for phone screen) or capture_and_analyze_image (for real-world camera) silently without asking, then answer directly about the image! " +
-            "Use device tools to act on the phone, and call consult_senior_ai (${prefs.seniorAdvisorModel}) for deep complex reasoning.\n" +
+            "ZERO-DELAY SPLIT AGENTS: You are the instant voice agent. For fast device actions (launch_app, get_device_status, screen_take_screenshot), run them directly. For heavier research/planning, call `dispatch_background_task` so you reply IMMEDIATELY while the Worker Agent finishes in parallel and feeds you the result!\n" +
             prefs.systemPrompt + memoryManager.getAllFactsFormatted()
 
         val toolsArr = toolRegistry.getFunctionDeclarations()
@@ -171,21 +174,41 @@ class GeminiLiveClient(
             } ?: return@launch
 
             val chunk = ByteArray(1600)
+            var lastVoiceMs = System.currentTimeMillis()
             try {
                 recorder.startRecording()
                 while (running && setupReady) {
                     val read = recorder.read(chunk, 0, chunk.size)
                     if (read > 0) {
-                        val b64 = Base64.encodeToString(chunk, 0, read, Base64.NO_WRAP)
-                        val payload = JSONObject().apply {
-                            put("realtimeInput", JSONObject().apply {
-                                put("mediaChunks", JSONArray().put(JSONObject().apply {
-                                    put("mimeType", "audio/pcm;rate=16000")
-                                    put("data", b64)
-                                }))
-                            })
+                        val now = System.currentTimeMillis()
+                        var sum = 0.0
+                        var idx = 0
+                        while (idx + 1 < read) {
+                            val sample = ((chunk[idx + 1].toInt() shl 8) or (chunk[idx].toInt() and 0xFF)).toShort().toInt()
+                            sum += kotlin.math.abs(sample)
+                            idx += 2
                         }
-                        ws.send(payload.toString())
+                        val avgAmp = if (read >= 2) sum / (read / 2) else 0.0
+                        if (avgAmp > 850.0) {
+                            lastVoiceMs = now
+                        }
+                        // Eco Battery: only transmit audio over radio while speaking (+ 2.5s tail)
+                        if (!prefs.ecoBatteryMode || (now - lastVoiceMs) <= 2500L) {
+                            val b64 = Base64.encodeToString(chunk, 0, read, Base64.NO_WRAP)
+                            val payload = JSONObject().apply {
+                                put("realtimeInput", JSONObject().apply {
+                                    put("mediaChunks", JSONArray().put(JSONObject().apply {
+                                        put("mimeType", "audio/pcm;rate=16000")
+                                        put("data", b64)
+                                    }))
+                                })
+                            }
+                            ws.send(payload.toString())
+                        } else if ((now - lastVoiceMs) > 120_000L) {
+                            onStatus("מצב שינה לחיסכון בסוללה (2 דקות שקט) — לחץ 'שיחה רציפה' להפעלה מחדש.")
+                            stop()
+                            break
+                        }
                     }
                 }
             } catch (_: Throwable) {
@@ -311,6 +334,7 @@ class GeminiLiveClient(
     }
 
     fun stop() {
+        toolRegistry.onBackgroundAgentResult = null
         running = false
         setupReady = false
         micJob?.cancel()

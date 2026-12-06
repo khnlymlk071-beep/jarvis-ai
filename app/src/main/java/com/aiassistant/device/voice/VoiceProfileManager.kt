@@ -79,7 +79,7 @@ class VoiceProfileManager(
                 val avgAmp = energy / read
                 val chunkMs = (read * 1000L) / sampleRate
 
-                if (avgAmp > 550.0) {
+                if (avgAmp > 1200.0) {
                     speechStarted = true
                     silentMs = 0L
                 } else if (speechStarted) {
@@ -96,7 +96,7 @@ class VoiceProfileManager(
             recorder.release()
         }
 
-        if (collected.size < sampleRate / 3) null else collected.toShortArray()
+        if (collected.size < (sampleRate * 3) / 5) null else collected.toShortArray()
     }
 
     fun verifySpeaker(samples: ShortArray, threshold: Double = 0.88): Pair<Boolean, Double> {

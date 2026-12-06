@@ -22,6 +22,7 @@ data class GeminiResponse(
 )
 
 class GeminiApiClient {
+    private val keyCursor = java.util.concurrent.atomic.AtomicInteger(0)
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
@@ -37,8 +38,10 @@ class GeminiApiClient {
         disableThinking: Boolean = false
     ): Result<GeminiResponse> = withContext(Dispatchers.IO) {
         runCatching {
-            val url =
-                "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+            val keyPool = apiKey.split(",", "\n", ";").map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { listOf(apiKey.trim()) }
+            val startIdx = kotlin.math.abs(keyCursor.getAndIncrement()) % keyPool.size
+            fun urlForKey(k: String) =
+                "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$k"
 
             fun buildBody(withNoThinking: Boolean): JSONObject = JSONObject().apply {
                 put("systemInstruction", JSONObject().apply {
@@ -58,31 +61,37 @@ class GeminiApiClient {
             }
 
             var reqBody = buildBody(disableThinking)
-            var request = Request.Builder()
-                .url(url)
-                .post(reqBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-
             var rawBody = ""
             var success = false
             var code = 0
-            client.newCall(request).execute().use { response ->
-                code = response.code
-                rawBody = response.body?.string().orEmpty()
-                success = response.isSuccessful
-            }
 
-            if (!success && disableThinking && code == 400) {
-                reqBody = buildBody(false)
-                request = Request.Builder()
-                    .url(url)
+            for (attempt in 0 until keyPool.size) {
+                val activeKey = keyPool[(startIdx + attempt) % keyPool.size]
+                var request = Request.Builder()
+                    .url(urlForKey(activeKey))
                     .post(reqBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
+
                 client.newCall(request).execute().use { response ->
                     code = response.code
                     rawBody = response.body?.string().orEmpty()
                     success = response.isSuccessful
                 }
+
+                if (!success && disableThinking && code == 400) {
+                    reqBody = buildBody(false)
+                    request = Request.Builder()
+                        .url(urlForKey(activeKey))
+                        .post(reqBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                        .build()
+                    client.newCall(request).execute().use { response ->
+                        code = response.code
+                        rawBody = response.body?.string().orEmpty()
+                        success = response.isSuccessful
+                    }
+                }
+
+                if (success || code != 429) break
             }
 
             if (!success) {

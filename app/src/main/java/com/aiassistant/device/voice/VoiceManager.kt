@@ -111,7 +111,7 @@ class VoiceManager(context: Context) {
             }
         } else if (prefs.apiKey.isNotBlank()) {
             CoroutineScope(Dispatchers.IO).launch {
-                val wav = fetchGeminiTtsAudio(text, prefs.apiKey, prefs.liveVoiceName)
+                val wav = fetchGeminiTtsAudio(text, prefs.getPrimaryApiKey(), prefs.liveVoiceName)
                 if (wav != null) {
                     withContext(Dispatchers.Main) {
                         playMp3File(wav) { onDone?.invoke() }

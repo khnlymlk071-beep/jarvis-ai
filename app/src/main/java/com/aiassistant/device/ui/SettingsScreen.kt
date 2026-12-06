@@ -40,6 +40,7 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
     var liveModelName by remember { mutableStateOf(viewModel.prefs.liveModelName) }
     var liveVoiceName by remember { mutableStateOf(viewModel.prefs.liveVoiceName) }
     var useLiveVoice by remember { mutableStateOf(viewModel.prefs.useGeminiLiveVoice) }
+    var ecoBattery by remember { mutableStateOf(viewModel.prefs.ecoBatteryMode) }
     var systemPrompt by remember { mutableStateOf(viewModel.prefs.systemPrompt) }
     var runScreenOff by remember { mutableStateOf(viewModel.prefs.runWhenScreenOff) }
     var floatingHud by remember { mutableStateOf(viewModel.prefs.floatingHudEnabled) }
@@ -79,7 +80,7 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it },
-                label = { Text("Gemini API Key") },
+                label = { Text("Gemini API Key (אפשר כמה מפתחות מופרדים בפסיק)") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -127,6 +128,15 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
             ) {
                 Text("שיחה רציפה דרך Gemini Live (מהיר + קול טבעי)")
                 Switch(checked = useLiveVoice, onCheckedChange = { useLiveVoice = it })
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("מצב חיסכון חכם בסוללה (שידור קול רק בדיבור + כיבוי בשקט)")
+                Switch(checked = ecoBattery, onCheckedChange = { ecoBattery = it })
             }
 
             OutlinedTextField(
@@ -277,6 +287,7 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
                     viewModel.prefs.liveModelName = liveModelName
                     viewModel.prefs.liveVoiceName = liveVoiceName
                     viewModel.prefs.useGeminiLiveVoice = useLiveVoice
+                    viewModel.prefs.ecoBatteryMode = ecoBattery
                     viewModel.prefs.systemPrompt = systemPrompt
                     viewModel.prefs.requireConfirmationForSensitiveTools = confirmSensitive
                     viewModel.prefs.autoSpeakResponses = autoSpeak

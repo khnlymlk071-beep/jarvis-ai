@@ -13,6 +13,7 @@ class JarvisProactiveMonitor(private val context: Context) {
     private val calendarTool = CalendarTool(context)
     private val callLogTool = CallLogTool(context)
     private var lastLowBatteryAlert = 0L
+    private var lastScreenHash = 0
 
     fun collectContextSnapshot(): String? {
         val signals = mutableListOf<String>()
@@ -57,6 +58,20 @@ class JarvisProactiveMonitor(private val context: Context) {
             val start = first?.optString("start").orEmpty()
             if (title.isNotBlank()) {
                 signals.add("Upcoming calendar event: $title at $start.")
+            }
+        }
+
+        val screenObj = com.aiassistant.device.service.AssistantAccessibilityService.instance?.dumpScreenTree()
+        if (screenObj != null) {
+            val pkg = screenObj.optString("package", "")
+            val nodesStr = screenObj.optJSONArray("nodes")?.toString()?.take(450).orEmpty()
+            if (pkg.isNotBlank() && pkg != context.packageName) {
+                val screenSummary = "User is currently viewing app '$pkg': $nodesStr"
+                val h = screenSummary.hashCode()
+                if (h != lastScreenHash) {
+                    lastScreenHash = h
+                    signals.add(screenSummary)
+                }
             }
         }
 

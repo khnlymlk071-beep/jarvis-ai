@@ -2,6 +2,11 @@ package com.aiassistant.device.agent
 
 import com.aiassistant.device.data.MemoryManager
 import com.aiassistant.device.data.PendingToolConfirmation
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -89,7 +94,7 @@ class GeminiAgentEngine(
         })
 
         val toolDeclarations = toolRegistry.getFunctionDeclarations()
-        val enrichedPrompt = "Your name is ${prefs.assistantName}. If the user only calls your name without a request, reply briefly in character (e.g. 'כן אדוני?' / 'לשירותך, בוס.').\n" + systemPrompt + memoryManager.getAllFactsFormatted()
+        val enrichedPrompt = "Your name is ${prefs.assistantName}. SILENCE ON NOISE: If audio is only background room noise, breathing, or unclear fragments not directed at you, reply strictly [SILENT]. Only say 'כן אדוני?' / 'לשירותך, בוס.' when the user clearly calls your name.\n" + systemPrompt + memoryManager.getAllFactsFormatted()
 
         for (step in 1..maxSteps) {
             val responseResult = apiClient.generateContent(
@@ -110,29 +115,39 @@ class GeminiAgentEngine(
 
             val responseParts = JSONArray()
             val extraImageParts = JSONArray()
+            val confirmMutex = Mutex()
 
-            for (call in response.functionCalls) {
-                val isSensitive = toolRegistry.isSensitiveTool(call.name)
-                val approved = if (requireConfirmationForSensitive && isSensitive) {
-                    onConfirmSensitiveTool(
-                        PendingToolConfirmation(
-                            toolName = call.name,
-                            argumentsJson = call.args.toString(2),
-                            description = "ג'ארוויס מבקש אישור להפעלת הכלי: ${call.name}"
-                        )
-                    )
-                } else {
-                    true
-                }
+            val results = coroutineScope {
+                response.functionCalls.map { call ->
+                    async {
+                        val isSensitive = toolRegistry.isSensitiveTool(call.name)
+                        val approved = if (requireConfirmationForSensitive && isSensitive) {
+                            confirmMutex.withLock {
+                                onConfirmSensitiveTool(
+                                    PendingToolConfirmation(
+                                        toolName = call.name,
+                                        argumentsJson = call.args.toString(2),
+                                        description = "ג'ארוויס מבקש אישור להפעלת הכלי: ${call.name}"
+                                    )
+                                )
+                            }
+                        } else {
+                            true
+                        }
 
-                val execResult = if (approved) {
-                    toolRegistry.executeTool(call.name, call.args)
-                } else {
-                    ToolExecutionResult(
-                        json = JSONObject().put("error", "User denied permission for ${call.name}.")
-                    )
-                }
+                        val execResult = if (approved) {
+                            toolRegistry.executeTool(call.name, call.args)
+                        } else {
+                            ToolExecutionResult(
+                                json = JSONObject().put("error", "User denied permission for ${call.name}.")
+                            )
+                        }
+                        Pair(call, execResult)
+                    }
+                }.awaitAll()
+            }
 
+            for ((call, execResult) in results) {
                 val isError = execResult.json.has("error")
                 onToolLog(call.name, call.args.toString(), execResult.json.toString(), isError)
 

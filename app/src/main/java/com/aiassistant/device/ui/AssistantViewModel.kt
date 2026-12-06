@@ -99,9 +99,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     val snapshot = proactiveMonitor.collectContextSnapshot()
                     if (snapshot != null) {
                         val proactivePrompt =
-                            "[PROACTIVE BACKGROUND CHECK] Observed device signals: $snapshot. " +
-                            "Based on the user's style and long-term memory, take any safe helpful preparatory action if clearly needed (e.g. dim brightness if battery critical) " +
-                            "and give ONE crisp, helpful proactive suggestion or heads-up in character. If nothing is urgent, reply briefly."
+                            "[PROACTIVE J.A.R.V.I.S. OBSERVATION] Observed live user/device context: $snapshot. " +
+                            "Watch what the user is doing or building like Tony Stark's J.A.R.V.I.S. " +
+                            "You may silently call `save_memory` (to learn user habits/projects) or `consult_senior_ai` (to brainstorm a smart improvement). " +
+                            "ONLY speak if you have a genuinely valuable, crisp idea, improvement, warning, or offer to help right now. " +
+                            "If nothing noteworthy changed or you have nothing genuinely useful to add, reply strictly [SILENT]."
                         val res = agentEngine.runTurn(
                             userMessage = proactivePrompt,
                             apiKey = prefs.apiKey,
@@ -121,9 +123,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             onConfirmSensitiveTool = { false }
                         )
                         res.onSuccess { reply ->
-                            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = reply)
-                            if (prefs.autoSpeakResponses) {
-                                voiceManager.speak(reply)
+                            val clean = reply.trim()
+                            if (clean.isNotBlank() && !clean.contains("[SILENT]")) {
+                                _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = clean)
+                                if (prefs.autoSpeakResponses) {
+                                    voiceManager.speak(clean)
+                                }
                             }
                         }
                     }
@@ -345,10 +350,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     private suspend fun handleAgentResult(result: Result<String>, spokenInput: Boolean) {
         result.onSuccess { reply ->
-            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = reply)
+            val clean = reply.trim()
+            if (clean.isBlank() || clean.contains("[SILENT]")) return@onSuccess
+            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = clean)
             if (prefs.autoSpeakResponses || spokenInput || _handsFreeMode.value) {
                 val spokenDone = CompletableDeferred<Unit>()
-                voiceManager.speak(reply) { spokenDone.complete(Unit) }
+                voiceManager.speak(clean) { spokenDone.complete(Unit) }
                 spokenDone.await()
             }
         }.onFailure { err ->
