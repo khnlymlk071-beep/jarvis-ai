@@ -124,7 +124,7 @@ class VoiceManager(context: Context) {
             CoroutineScope(Dispatchers.IO).launch {
                 val key = prefs.getPrimaryApiKey()
                 val vName = prefs.liveVoiceName
-                val sentences = text.split(Regex("(?<=[.!?\\n])\\\s+")).map { it.trim() }.filter { it.isNotBlank() }
+                val sentences = text.split(Regex("(?<=[.!?\\n])\\s+")).map { it.trim() }.filter { it.isNotBlank() }
                 if (sentences.size <= 1) {
                     val wav = fetchGeminiTtsAudio(text, key, vName)
                     if (wav != null) {

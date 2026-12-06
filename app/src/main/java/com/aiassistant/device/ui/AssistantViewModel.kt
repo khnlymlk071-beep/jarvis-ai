@@ -72,6 +72,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var monitorJob: Job? = null
     private var liveClient: GeminiLiveClient? = null
     private var preWarmedRecognizer: SpeechRecognizer? = null
+    private val rxStripReturn = rxStripReturn
+    private val rxWhitespace = rxWhitespace
+    private val rxReturnTarget = rxReturnTarget
+    private val rxAppQuery = rxAppQuery
 
     init {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { apiClient.preWarm(); voiceManager.preWarmCommonPhrases() }

@@ -92,10 +92,10 @@ class WebKnowledgeTool(private val prefs: PreferencesManager) {
                 }
                 val html = response.body?.string().orEmpty()
                 val cleanText = html
-                    .replace(Regex("<script[^>]*>[\\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
-                    .replace(Regex("<style[^>]*>[\\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+                    .replace(Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
+                    .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
                     .replace(Regex("<[^>]+>"), " ")
-                    .replace(Regex("\\\s+"), " ")
+                    .replace(Regex("\\s+"), " ")
                     .trim()
                     .take(8000)
 

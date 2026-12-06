@@ -95,7 +95,8 @@ class AssistantNotificationListenerService : NotificationListenerService() {
             model = prefs.modelName,
             systemInstruction = "Keep chat replies concise, friendly, and in the language of the incoming message.",
             contents = contents,
-            tools = JSONArray()
+            tools = JSONArray(),
+            disableThinking = true
         )
         val replyText = res.getOrNull()?.text?.trim().orEmpty()
         if (replyText.isNotBlank() && !replyText.equals("SKIP", ignoreCase = true)) {
