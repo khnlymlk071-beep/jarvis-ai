@@ -132,6 +132,21 @@ class ToolRegistry(
 
     fun isSensitiveTool(name: String): Boolean = sensitiveTools.contains(name)
 
+    fun getCompactToolDeclarations(): JSONArray {
+        val fastSet = setOf(
+            "launch_app", "open_url", "screen_get_ui_tree", "screen_click_text",
+            "screen_type", "screen_swipe", "screen_take_screenshot", "web_search_grounding",
+            "get_recent_notifications", "reply_to_notification", "get_device_status"
+        )
+        val full = getFunctionDeclarations()
+        return JSONArray().apply {
+            for (i in 0 until full.length()) {
+                val obj = full.getJSONObject(i)
+                if (fastSet.contains(obj.optString("name"))) put(obj)
+            }
+        }
+    }
+
     fun getFunctionDeclarations(): JSONArray = JSONArray().apply {
         put(decl("get_current_location", "Get the device's current GPS latitude/longitude coordinates."))
         put(decl("get_recent_calls", "Read recent incoming, outgoing, and missed calls from the call log.", mapOf(

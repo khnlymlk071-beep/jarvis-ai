@@ -24,10 +24,18 @@ data class GeminiResponse(
 class GeminiApiClient {
     private val keyCursor = java.util.concurrent.atomic.AtomicInteger(0)
     private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .connectionPool(okhttp3.ConnectionPool(5, 5, TimeUnit.MINUTES))
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .build()
+
+    fun preWarm() {
+        try {
+            val req = Request.Builder().url("https://generativelanguage.googleapis.com/").head().build()
+            client.newCall(req).execute().close()
+        } catch (_: Throwable) {}
+    }
 
     suspend fun generateContent(
         apiKey: String,

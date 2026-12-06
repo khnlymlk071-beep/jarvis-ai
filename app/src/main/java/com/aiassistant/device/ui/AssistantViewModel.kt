@@ -70,6 +70,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var liveClient: GeminiLiveClient? = null
 
     init {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { apiClient.preWarm() }
         startProactiveMonitoring()
     }
 
@@ -375,8 +376,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             if (prefs.autoSpeakResponses) voiceManager.speak(fastReply)
             return
         }
+        val specialistHint = detectSpecialistAppContext(trimmed)
         val isTaskMode = isMultiStepTaskRequest(trimmed)
         val chosenModel = if (isTaskMode) prefs.seniorAdvisorModel else prefs.modelName
+        val effectivePrompt = if (specialistHint != null) "$specialistHint\n${prefs.systemPrompt}" else prefs.systemPrompt
         val chosenMaxSteps = if (isTaskMode) 25 else 6
         if (isTaskMode) {
             _messages.value = _messages.value + ChatMessage(
@@ -452,14 +455,33 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         voiceManager.stopSpeaking()
     }
 
+    private fun detectSpecialistAppContext(input: String): String? {
+        val q = input.lowercase()
+        val specialists = listOf(
+            listOf("ג'ימני", "גימני", "gemini") to "SPECIALIST AGENT: Gemini (com.google.android.apps.bard) — You know its chat box, mic, and prompt UI.",
+            listOf("טיקטוק", "tiktok") to "SPECIALIST AGENT: TikTok (com.zhiliaoapp.musically) — You know its swipe feed, search icon, comments, and profile UI.",
+            listOf("יוטיוב", "youtube") to "SPECIALIST AGENT: YouTube (com.google.android.youtube) — You know its top search bar, video player, download/save, and subscriptions.",
+            listOf("מוזיקה", "נגן", "ddmusic", "music") to "SPECIALIST AGENT: DDMusic / Music Player — Search via list_installed_apps for DDMusic/מוזיקה and control playback/playlists.",
+            listOf("צ'אט", "גוגל צאט", "גוגל צ'אט", "chat") to "SPECIALIST AGENT: Google Chat (com.google.android.apps.dynamite) — Handle messages, presence auto-replies, and friend conversations.",
+            listOf("קבצים", "מנהל קבצים", "files") to "SPECIALIST AGENT: Files by Google (com.google.android.apps.nbu.files) — Browse Downloads/Documents and manage files.",
+            listOf("גוגל פליי", "חנות", "play store") to "SPECIALIST AGENT: Google Play Store (com.android.vending) — Search apps and open install pages.",
+            listOf("מפות", "גוגל מפות", "maps", "ניווט") to "SPECIALIST AGENT: Google Maps (com.google.android.apps.maps) — Search places and start navigation.",
+            listOf("גוגל", "google") to "SPECIALIST AGENT: Google App (com.google.android.googlequicksearchbox) — Web search and assistant cards.",
+            listOf("הגדרות", "settings") to "SPECIALIST AGENT: Android Settings (com.android.settings) — Toggle Wi-Fi, Bluetooth, permissions, display, and system controls."
+        )
+        return specialists.firstOrNull { (keys, _) -> keys.any { q.contains(it) } }?.second
+            ?: "SPECIALIST AGENT: Google Live Search — For weather, news, security updates, facts, or general questions, immediately call web_search_grounding and answer in 1-2 crisp sentences."
+    }
+
     private fun isMultiStepTaskRequest(input: String): Boolean {
         val q = input.lowercase()
-        val taskKeywords = listOf(
-            "ואז", "אחר כך", "תקליד", "תדביק", "תכתוב", "תשלח", "תמלא",
-            "תתקין", "תוריד", "תחפש ות", "תבדוק ות", "תעשה", "משימה",
-            "then ", "type ", "paste ", "click ", "scroll ", "install ", "send "
+        val actionVerbs = listOf(
+            "פתח", "תפתח", "תקליד", "תדביק", "תכתוב", "תשלח", "תמלא",
+            "תתקין", "תוריד", "תחפש", "תבדוק", "תלחץ", "תגלול", "תנגן",
+            "open", "type", "paste", "click", "scroll", "install", "send", "search", "download"
         )
-        return taskKeywords.any { q.contains(it) }
+        val count = actionVerbs.count { q.contains(it) } + if (q.contains("ואז") || q.contains("אחר כך") || q.contains(" then ")) 1 else 0
+        return count > 2 || q.contains("משימה")
     }
 
     private fun tryLocalInstantAction(input: String): String? {
@@ -477,7 +499,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             "טלגרם" to "Telegram", "telegram" to "Telegram",
             "טיקטוק" to "TikTok", "tiktok" to "TikTok",
             "אינסטגרם" to "Instagram", "instagram" to "Instagram",
-            "טרמוקס" to "Termux", "termux" to "Termux"
+            "טרמוקס" to "Termux", "termux" to "Termux",
+            "ג'ימני" to "Gemini", "גימני" to "Gemini", "gemini" to "Gemini",
+            "צ'אט" to "Chat", "גוגל צ'אט" to "Chat", "גוגל צאט" to "Chat",
+            "קבצים" to "Files by Google", "מנהל קבצים" to "Files by Google",
+            "חנות" to "Google Play", "גוגל פליי" to "Google Play", "play store" to "Google Play",
+            "מוזיקה" to "DDMusic", "נגן מוזיקה" to "DDMusic", "ddmusic" to "DDMusic",
+            "גוגל" to "Google", "google" to "Google"
         )
         if (q.startsWith("פתח ") || q.startsWith("תפתח ") || q.startsWith("הפעל ") || q.startsWith("open ")) {
             val rawTarget = q.removePrefix("פתח ").removePrefix("תפתח ").removePrefix("הפעל ").removePrefix("open ").removePrefix("את ").trim()

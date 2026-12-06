@@ -112,7 +112,7 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("Orus", "Alnilam", "Charon", "Iapetus").forEach { v ->
+                listOf("Gacrux", "Enceladus", "Algieba", "Schedar", "Orus").forEach { v ->
                     FilterChip(
                         selected = liveVoiceName == v,
                         onClick = { liveVoiceName = v },

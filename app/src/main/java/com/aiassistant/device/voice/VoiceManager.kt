@@ -166,7 +166,7 @@ class VoiceManager(context: Context) {
                     }))
                     put("response_format", JSONObject().put("type", "audio"))
                     put("generation_config", JSONObject().apply {
-                        put("speech_config", JSONArray().put(JSONObject().put("voice", voiceName.ifBlank { "Charon" })))
+                        put("speech_config", JSONArray().put(JSONObject().put("voice", voiceName.ifBlank { "Enceladus" })))
                     })
                 }
                 val req = Request.Builder()

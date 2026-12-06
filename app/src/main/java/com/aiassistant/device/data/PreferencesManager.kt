@@ -46,7 +46,7 @@ class PreferencesManager(context: Context) {
                 if (json.has("assistant_name")) putString("assistant_name", json.optString("assistant_name", "ג'ארוויס"))
                 if (json.has("gemini_model")) putString("gemini_model", json.optString("gemini_model", "gemini-3.5-flash-lite"))
                 if (json.has("gemini_live_model")) putString("gemini_live_model", json.optString("gemini_live_model", "gemini-3.8-live"))
-                if (json.has("gemini_live_voice")) putString("gemini_live_voice", json.optString("gemini_live_voice", "Charon"))
+                if (json.has("gemini_live_voice")) putString("gemini_live_voice", json.optString("gemini_live_voice", "Enceladus"))
                 if (json.has("senior_advisor_model")) putString("senior_advisor_model", json.optString("senior_advisor_model", "gemini-2.5-pro"))
                 if (json.has("elevenlabs_api_key")) putString("elevenlabs_api_key", json.optString("elevenlabs_api_key", ""))
                 if (json.has("elevenlabs_voice_id")) putString("elevenlabs_voice_id", json.optString("elevenlabs_voice_id", ""))
@@ -84,7 +84,7 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putString("gemini_live_model", value.trim()).apply()
 
     var liveVoiceName: String
-        get() = prefs.getString("gemini_live_voice", "Charon") ?: "Charon"
+        get() = prefs.getString("gemini_live_voice", "Enceladus") ?: "Enceladus"
         set(value) = prefs.edit().putString("gemini_live_voice", value.trim()).apply()
 
     var useGeminiLiveVoice: Boolean

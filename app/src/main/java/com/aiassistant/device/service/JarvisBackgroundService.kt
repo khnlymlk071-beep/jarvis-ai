@@ -83,7 +83,7 @@ class JarvisBackgroundService : Service() {
                     wavBase64 = wavB64,
                     apiKey = prefs.apiKey,
                     model = prefs.modelName,
-                    systemPrompt = prefs.systemPrompt,
+                    systemPrompt = effectivePrompt,
                     requireConfirmationForSensitive = false,
                     onToolLog = { _, _, _, _ -> },
                     onConfirmSensitiveTool = { true }

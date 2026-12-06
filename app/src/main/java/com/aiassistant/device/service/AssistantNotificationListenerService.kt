@@ -69,13 +69,20 @@ class AssistantNotificationListenerService : NotificationListenerService() {
         prefs: PreferencesManager,
         item: NotificationItem
     ) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        val userOnDevice = pm.isInteractive && !km.isKeyguardLocked
         val memory = MemoryManager(context).getAllFactsFormatted()
+        val nowTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+
         val prompt =
-            "You are ${prefs.assistantName}, replying on Google Chat while the user is unavailable.\n" +
+            "You are ${prefs.assistantName}, the user's Google Chat Specialist Agent. Current time: $nowTime. User currently active on phone: $userOnDevice.\n" +
             "Sender: ${item.title}\nMessage: ${item.text}\n$memory\n" +
-            "If this message is a question you can helpfully and safely answer (or politely say the user is unavailable and offer to pass a message), " +
-            "write ONLY the exact short reply text to send in the chat (mentioning briefly you are their AI assistant). " +
-            "If no reply is needed (e.g. a reaction, spam, or system notice), reply with exactly: SKIP"
+            "RULES:\n" +
+            "1. FRIEND CHAT MODE: If the sender is talking directly to you (${prefs.assistantName}/Jarvis, e.g. asking the time, a question, or chatting with you), reply freely, warmly, and helpfully on any topic (never leak private passwords/financials).\n" +
+            "2. WHEN USER IS ON DEVICE ($userOnDevice == true): Auto-reply ONLY to quick factual status questions like 'איפה אתה?', 'מה המייל שלך?', 'מתי תגיע?' using known facts. For everything else while user is active, reply: SKIP.\n" +
+            "3. WHEN USER IS AWAY ($userOnDevice == false): If you know the answer from memory/context, answer clearly as ${prefs.assistantName}. If you don't know the answer, reply politely that the user is currently away/busy and will respond soon.\n" +
+            "Output ONLY the exact reply text to send, or SKIP."
 
         val contents = JSONArray().put(
             JSONObject().apply {
