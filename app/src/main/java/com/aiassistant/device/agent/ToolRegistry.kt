@@ -19,6 +19,10 @@ import com.aiassistant.device.tools.SeniorAdvisorTool
 import com.aiassistant.device.tools.ShellTool
 import com.aiassistant.device.tools.SmsTool
 import com.aiassistant.device.tools.WebKnowledgeTool
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,8 +34,8 @@ data class ToolExecutionResult(
 
 class ToolRegistry(
     context: Context,
-    prefs: PreferencesManager,
-    apiClient: GeminiApiClient,
+    private val prefs: PreferencesManager,
+    private val apiClient: GeminiApiClient,
     private val memoryManager: MemoryManager
 ) {
     private val fileTool = FileSystemTool(context)
@@ -64,7 +68,7 @@ class ToolRegistry(
 
     private fun dispatchBackgroundWorker(goal: String, model: String): JSONObject {
         val mdl = model.ifBlank { prefs.modelName }
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        CoroutineScope(Dispatchers.IO).launch {
             try {
                 val subContents = JSONArray().put(JSONObject().apply {
                     put("role", "user")
@@ -89,12 +93,12 @@ class ToolRegistry(
             .put("note", "Tell the user briefly you are handling it now, and keep listening.")
     }
 
-    private suspend fun executeParallelSubAgents(tasksJsonStr: String): JSONObject = kotlinx.coroutines.coroutineScope {
+    private suspend fun executeParallelSubAgents(tasksJsonStr: String): JSONObject = coroutineScope {
         try {
             val arr = JSONArray(tasksJsonStr)
             val count = arr.length().coerceAtMost(4)
             val jobs = (0 until count).map { idx ->
-                kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                async(Dispatchers.IO) {
                     val obj = arr.getJSONObject(idx)
                     val role = obj.optString("role", "Agent-${idx + 1}")
                     val goal = obj.optString("goal", "")

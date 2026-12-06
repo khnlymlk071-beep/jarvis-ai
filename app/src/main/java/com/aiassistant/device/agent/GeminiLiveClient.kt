@@ -1,6 +1,8 @@
 package com.aiassistant.device.agent
 
 import android.annotation.SuppressLint
+import android.media.AudioManager as SysAudioManager
+import android.media.ToneGenerator
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
