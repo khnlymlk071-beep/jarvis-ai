@@ -16,6 +16,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
@@ -108,9 +109,86 @@ class VoiceManager(context: Context) {
                     withContext(Dispatchers.Main) { speakWithAndroidTts(text, onDone) }
                 }
             }
+        } else if (prefs.apiKey.isNotBlank()) {
+            CoroutineScope(Dispatchers.IO).launch {
+                val wav = fetchGeminiTtsAudio(text, prefs.apiKey, prefs.liveVoiceName)
+                if (wav != null) {
+                    withContext(Dispatchers.Main) {
+                        playMp3File(wav) { onDone?.invoke() }
+                    }
+                } else {
+                    withContext(Dispatchers.Main) { speakWithAndroidTts(text, onDone) }
+                }
+            }
         } else {
             speakWithAndroidTts(text, onDone)
         }
+    }
+
+    private fun extractAudioBase64(node: Any?): String? {
+        when (node) {
+            is JSONObject -> {
+                if (node.optString("type") == "audio" && node.optString("data").isNotBlank()) {
+                    return node.optString("data")
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val found = extractAudioBase64(node.opt(keys.next()))
+                    if (found != null) return found
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val found = extractAudioBase64(node.opt(i))
+                    if (found != null) return found
+                }
+            }
+        }
+        return null
+    }
+
+    private fun fetchGeminiTtsAudio(text: String, apiKey: String, voiceName: String): File? {
+        val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
+        for (ttsModel in models) {
+            try {
+                val bodyJson = JSONObject().apply {
+                    put("model", ttsModel)
+                    put("input", JSONArray().put(JSONObject().apply {
+                        put("type", "user_input")
+                        put("content", JSONArray().put(JSONObject().apply {
+                            put("type", "text")
+                            put("text", text.take(1500))
+                            put("annotations", JSONArray().put(JSONObject().apply {
+                                put("type", "speech_metadata")
+                                put("style", "calm, confident, articulate AI butler with steady natural pace")
+                            }))
+                        }))
+                    }))
+                    put("response_format", JSONObject().put("type", "audio"))
+                    put("generation_config", JSONObject().apply {
+                        put("speech_config", JSONArray().put(JSONObject().put("voice", voiceName.ifBlank { "Charon" })))
+                    })
+                }
+                val req = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/interactions")
+                    .header("x-goog-api-key", apiKey)
+                    .header("Content-Type", "application/json")
+                    .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                okHttp.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val raw = resp.body?.string().orEmpty()
+                    if (raw.isBlank()) return@use
+                    val b64 = extractAudioBase64(JSONObject(raw)) ?: return@use
+                    val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                    val outFile = File(context.cacheDir, "gemini_tts.wav")
+                    outFile.writeBytes(bytes)
+                    return outFile
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return null
     }
 
     private fun speakWithAndroidTts(text: String, onDone: (() -> Unit)?) {

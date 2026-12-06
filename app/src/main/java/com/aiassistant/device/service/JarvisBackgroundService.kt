@@ -11,6 +11,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.media.AudioManager as SysAudioManager
+import android.media.ToneGenerator
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import com.aiassistant.device.MainActivity

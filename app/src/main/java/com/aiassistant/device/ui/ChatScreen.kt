@@ -101,6 +101,12 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
             },
             actions = {
                 FilterChip(
+                    selected = false,
+                    onClick = { viewModel.triggerMorningBriefing() },
+                    label = { Text("תדרוך") },
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+                FilterChip(
                     selected = handsFree,
                     onClick = { viewModel.toggleHandsFreeMode() },
                     label = { Text(if (handsFree) "שיחה רציפה פעילה" else "שיחה רציפה") },

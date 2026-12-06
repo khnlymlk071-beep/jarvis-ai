@@ -114,8 +114,10 @@ class GeminiLiveClient(
 
     private fun sendSetup(ws: WebSocket) {
         val enrichedPrompt =
-            "Your name is ${prefs.assistantName}. Speak naturally, concisely, and warmly in the user's language (Hebrew or English). " +
-            "You are in real-time voice mode. Use your device tools when the user asks to act on the phone, and call consult_senior_ai (${prefs.seniorAdvisorModel}) for deep complex reasoning.\n" +
+            "Your name is ${prefs.assistantName}. You are modeled after Tony Stark's J.A.R.V.I.S.: sharp, calm, concise, subtly witty, and proactive. " +
+            "Speak naturally in the user's language (Hebrew or English) with short, punchy sentences—never ramble. " +
+            "HANDS-FREE VISION: Whenever the user asks what you see, what's on the screen, to read/translate something, or look through the camera, IMMEDIATELY call screen_take_screenshot (for phone screen) or capture_and_analyze_image (for real-world camera) silently without asking, then answer directly about the image! " +
+            "Use device tools to act on the phone, and call consult_senior_ai (${prefs.seniorAdvisorModel}) for deep complex reasoning.\n" +
             prefs.systemPrompt + memoryManager.getAllFactsFormatted()
 
         val toolsArr = toolRegistry.getFunctionDeclarations()
@@ -201,6 +203,7 @@ class GeminiLiveClient(
             val json = JSONObject(text)
             if (json.has("setupComplete")) {
                 setupReady = true
+                playHudChime(ToneGenerator.TONE_PROP_ACK)
                 onStatus("מחובר בזמן אמת (${prefs.liveVoiceName}) — דבר עכשיו!")
                 startMicStreaming(ws)
                 return
@@ -264,6 +267,17 @@ class GeminiLiveClient(
                         val args = c.optJSONObject("args") ?: JSONObject()
                         val res = toolRegistry.executeTool(name, args)
                         onToolLog(name, args.toString(), res.json.toString(), res.json.has("error"))
+                        if (!res.imageBase64.isNullOrBlank()) {
+                            val imgChunk = JSONObject().apply {
+                                put("realtimeInput", JSONObject().apply {
+                                    put("mediaChunks", JSONArray().put(JSONObject().apply {
+                                        put("mimeType", "image/jpeg")
+                                        put("data", res.imageBase64)
+                                    }))
+                                })
+                            }
+                            ws.send(imgChunk.toString())
+                        }
                         responses.put(JSONObject().apply {
                             if (id.isNotEmpty()) put("id", id)
                             put("name", name)
@@ -306,6 +320,17 @@ class GeminiLiveClient(
         } catch (_: Throwable) {}
         webSocket = null
         cleanupAudio()
+    }
+
+    private fun playHudChime(toneType: Int) {
+        try {
+            val tg = ToneGenerator(SysAudioManager.STREAM_NOTIFICATION, 45)
+            tg.startTone(toneType, 120)
+            scope.launch(Dispatchers.IO) {
+                kotlinx.coroutines.delay(200)
+                try { tg.release() } catch (_: Throwable) {}
+            }
+        } catch (_: Throwable) {}
     }
 
     private fun cleanupAudio() {

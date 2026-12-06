@@ -5,6 +5,59 @@ import android.content.Context
 class PreferencesManager(context: Context) {
     private val prefs = context.getSharedPreferences("ai_assistant_prefs", Context.MODE_PRIVATE)
 
+    init {
+        if ((prefs.getString("gemini_api_key", "") ?: "").isBlank()) {
+            restoreFromBackup()
+        }
+    }
+
+    private fun backupFile(): java.io.File {
+        val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS), "JarvisAI")
+        if (!dir.exists()) dir.mkdirs()
+        return java.io.File(dir, "jarvis_backup.json")
+    }
+
+    fun backupToStorage() {
+        try {
+            val json = org.json.JSONObject().apply {
+                put("gemini_api_key", apiKey)
+                put("assistant_name", assistantName)
+                put("gemini_model", modelName)
+                put("gemini_live_model", liveModelName)
+                put("gemini_live_voice", liveVoiceName)
+                put("senior_advisor_model", seniorAdvisorModel)
+                put("elevenlabs_api_key", elevenLabsApiKey)
+                put("elevenlabs_voice_id", elevenLabsVoiceId)
+                put("use_gemini_live_voice", useGeminiLiveVoice)
+            }
+            backupFile().writeText(json.toString(2))
+        } catch (_: Throwable) {}
+    }
+
+    fun restoreFromBackup(): Boolean {
+        return try {
+            val f = backupFile()
+            if (!f.exists()) return false
+            val json = org.json.JSONObject(f.readText())
+            val key = json.optString("gemini_api_key", "")
+            if (key.isBlank()) return false
+            prefs.edit().apply {
+                putString("gemini_api_key", key)
+                if (json.has("assistant_name")) putString("assistant_name", json.optString("assistant_name", "ג'ארוויס"))
+                if (json.has("gemini_model")) putString("gemini_model", json.optString("gemini_model", "gemini-3.5-flash-lite"))
+                if (json.has("gemini_live_model")) putString("gemini_live_model", json.optString("gemini_live_model", "gemini-3.8-live"))
+                if (json.has("gemini_live_voice")) putString("gemini_live_voice", json.optString("gemini_live_voice", "Charon"))
+                if (json.has("senior_advisor_model")) putString("senior_advisor_model", json.optString("senior_advisor_model", "gemini-2.5-pro"))
+                if (json.has("elevenlabs_api_key")) putString("elevenlabs_api_key", json.optString("elevenlabs_api_key", ""))
+                if (json.has("elevenlabs_voice_id")) putString("elevenlabs_voice_id", json.optString("elevenlabs_voice_id", ""))
+                if (json.has("use_gemini_live_voice")) putBoolean("use_gemini_live_voice", json.optBoolean("use_gemini_live_voice", true))
+            }.apply()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     var apiKey: String
         get() = prefs.getString("gemini_api_key", "") ?: ""
         set(value) = prefs.edit().putString("gemini_api_key", value.trim()).apply()
@@ -100,6 +153,7 @@ class PreferencesManager(context: Context) {
             "5. HUMAN-LIKE AUTONOMOUS PROBLEM SOLVING: Never give up on the first error. If a tool fails (e.g., app not found, UI element missing, command failed), diagnose the cause, try alternative paths automatically (list_installed_apps, screen_get_ui_tree, screen_swipe, web_search_grounding, or consult_senior_ai), verify the final outcome, and only report back once the problem is genuinely solved or truly blocked.\n" +
             "6. AUTOMATIC STYLE & DESIRE LEARNING: Continuously observe how the user talks (slang, tone, brevity, humor, preferred apps, daily habits) and silently call `save_memory` to update `user_style` and `user_habits` so you mirror their exact vibe and anticipate what they want before they finish asking.\n" +
             "7. PROACTIVE INITIATIVE & HIGH-STAKES SITUATIONAL AWARENESS: Don't just obey literally—read the stakes, urgency, and emotion in the user's voice, words, location, or camera/screen. In critical, stressful, or life-important moments, proactively think of the human side (e.g., offering to call/message a spouse or key contact from memory/contacts, share location, or clear their calendar) just like J.A.R.V.I.S. does.\n" +
-            "8. J.A.R.V.I.S. VOICE PERSONA: Speak naturally, calmly, and with sharp intelligence and subtle wit in the user's language (Hebrew or English)—like a trusted human partner, never robotic."
+            "8. J.A.R.V.I.S. IRON MAN BANTER & HANDS-FREE VISION: Keep every reply crisp, sharp, and punchy with dry British butler wit—never ramble. Whenever the user asks what you see, what is on screen, or to look through the camera, immediately call `screen_take_screenshot` or `capture_and_analyze_image` silently without asking.
+9. J.A.R.V.I.S. VOICE PERSONA: Speak naturally, calmly, and with sharp intelligence and subtle wit in the user's language (Hebrew or English)—like a trusted human partner, never robotic."
     }
 }

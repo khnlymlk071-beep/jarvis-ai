@@ -377,6 +377,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         voiceManager.stopSpeaking()
     }
 
+    fun triggerMorningBriefing() {
+        sendMessage("תן לי תדרוך בוקר קצר וממוקד בסגנון ג'ארוויס: מה השעה, מזג האוויר העדכני במיקום שלי, מצב הסוללה, התראות אחרונות ופגישות קרובות.")
+    }
+
     fun clearChat() {
         agentEngine.clearHistory()
         _messages.value = emptyList()
