@@ -45,7 +45,11 @@ class JarvisBackgroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIF_ID, buildNotification())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, buildNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else {
+            startForeground(NOTIF_ID, buildNotification())
+        }
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JarvisAI::ScreenOffMicLock").apply {
             acquire(60 * 60 * 1000L)
@@ -68,9 +72,9 @@ class JarvisBackgroundService : Service() {
                     delay(5000)
                     continue
                 }
-                val samples = voiceProfile.recordUtteranceWithVad()
+                val samples = try { voiceProfile.recordUtteranceWithVad() } catch (_: Throwable) { null }
                 if (samples == null) {
-                    delay(200)
+                    delay(250)
                     continue
                 }
                 if (prefs.enforceSpeakerVerification && voiceProfile.hasEnrolledVoice()) {
@@ -85,13 +89,17 @@ class JarvisBackgroundService : Service() {
                     model = prefs.modelName,
                     systemPrompt = prefs.systemPrompt,
                     requireConfirmationForSensitive = false,
+                    maxSteps = 6,
                     onToolLog = { _, _, _, _ -> },
                     onConfirmSensitiveTool = { true }
                 )
                 res.onSuccess { reply ->
-                    val done = CompletableDeferred<Unit>()
-                    voiceManager.speak(reply) { done.complete(Unit) }
-                    done.await()
+                    val clean = reply.trim()
+                    if (clean.isNotBlank() && !clean.contains("[SILENT]")) {
+                        val done = CompletableDeferred<Unit>()
+                        voiceManager.speak(clean) { done.complete(Unit) }
+                        done.await()
+                    }
                 }
             }
         }

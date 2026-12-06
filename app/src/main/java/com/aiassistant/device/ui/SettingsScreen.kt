@@ -295,6 +295,7 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
                     viewModel.prefs.voicePitch = voicePitchStr.toFloatOrNull() ?: 0.86f
                     viewModel.prefs.elevenLabsApiKey = elevenKey
                     viewModel.prefs.elevenLabsVoiceId = elevenVoiceId
+                    viewModel.setScreenOffBackgroundService(runScreenOff)
                     viewModel.prefs.backupToStorage()
                     savedBanner = true
                 },
