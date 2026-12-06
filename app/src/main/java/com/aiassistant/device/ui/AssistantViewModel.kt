@@ -72,10 +72,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var monitorJob: Job? = null
     private var liveClient: GeminiLiveClient? = null
     private var preWarmedRecognizer: SpeechRecognizer? = null
-    private val rxStripReturn = rxStripReturn
-    private val rxWhitespace = rxWhitespace
-    private val rxReturnTarget = rxReturnTarget
-    private val rxAppQuery = rxAppQuery
+    private val rxStripReturn: Regex = Regex("\\s*(?:ואז\\s+)?(?:חזור|תחזור)\\s+(?:ל|אל\\s+)?.+$")
+    private val rxWhitespace: Regex = Regex("\\s+")
+    private val rxReturnTarget: Regex = Regex("(?:ואז|ו)?(?:חזור|תחזור)\\s+(?:ל|אל\\s+)?(.+)$")
+    private val rxAppQuery: Regex = Regex("(?:וחפש|תחפש|חפש|ותקליד|תקליד|הקלד)\\s+(.+)$")
 
     init {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { apiClient.preWarm(); voiceManager.preWarmCommonPhrases() }
@@ -547,11 +547,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         // 1. Fast Opener + Typer for Google Chat / Notifications ("שלח ל<שם> <הודעה>")
-        val qNoReturn = Regex("\\s*(?:ואז\\s+)?(?:חזור|תחזור)\\s+(?:ל|אל\\s+)?.+$").replace(q, "").trim()
+        val qNoReturn = rxStripReturn.replace(q, "").trim()
         val cleanMsgInput = qNoReturn.removePrefix(prefs.assistantName.lowercase()).removePrefix("ג'ארוויס").removePrefix("גרוויס").trim()
         if ((cleanMsgInput.startsWith("שלח ל") || cleanMsgInput.startsWith("תשלח ל")) && !cleanMsgInput.contains("sms") && !cleanMsgInput.contains("סמס") && !cleanMsgInput.contains("מייל")) {
             val rest = cleanMsgInput.removePrefix("שלח ל").removePrefix("תשלח ל").trim()
-            val words = rest.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val words = rest.split(rxWhitespace).filter { it.isNotBlank() }
             if (words.size >= 2) {
                 val targetName = if (words.size >= 3) "${words[0]} ${words[1]}" else words[0]
                 val msgBody = if (words.size >= 3) words.drop(2).joinToString(" ") else words.drop(1).joinToString(" ")
@@ -583,7 +583,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         val sent = acc.clickNodeByText("שלח")
                         if (sent.has("error")) acc.clickNodeByText("Send")
                     }
-                    val retMatch = Regex("(?:ואז|ו)?(?:חזור|תחזור)\\s+(?:ל|אל\\s+)?(.+)$").find(q)
+                    val retMatch = rxReturnTarget.find(q)
                     if (retMatch != null) {
                         val rawRet = retMatch.groupValues[1].trim()
                         val retApp = appAliases.entries.firstOrNull { rawRet.contains(it.key) }?.value ?: rawRet
@@ -597,7 +597,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
         // 2. Fast Opener + Typer ("פתח <אפליקציה> וחפש/ותקליד <טקסט>")
         if (q.startsWith("פתח ") || q.startsWith("תפתח ") || q.startsWith("הפעל ") || q.startsWith("open ")) {
-            val querySplit = Regex("(?:וחפש|תחפש|חפש|ותקליד|תקליד|הקלד)\\s+(.+)$").find(qNoReturn)
+            val querySplit = rxAppQuery.find(qNoReturn)
             if (querySplit != null) {
                 val searchQuery = querySplit.groupValues[1].trim()
                 val appPart = qNoReturn.substring(0, querySplit.range.first)
