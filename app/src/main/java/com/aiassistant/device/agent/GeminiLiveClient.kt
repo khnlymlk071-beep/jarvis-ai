@@ -10,7 +10,6 @@ import android.media.MediaRecorder
 import android.util.Base64
 import com.aiassistant.device.data.MemoryManager
 import com.aiassistant.device.data.PreferencesManager
-import com.aiassistant.device.tools.ToolRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -111,8 +110,7 @@ class GeminiLiveClient(
     private fun sendSetup(ws: WebSocket) {
         val enrichedPrompt =
             "Your name is ${prefs.assistantName}. Speak naturally, concisely, and warmly in the user's language (Hebrew or English). " +
-            "You are in real-time voice mode. Use your device tools when the user asks to act on the phone, and call consult_senior_ai (${prefs.seniorAdvisorModel}) for deep complex reasoning.
-" +
+            "You are in real-time voice mode. Use your device tools when the user asks to act on the phone, and call consult_senior_ai (${prefs.seniorAdvisorModel}) for deep complex reasoning.\n" +
             prefs.systemPrompt + memoryManager.getAllFactsFormatted()
 
         val toolsArr = toolRegistry.getFunctionDeclarations()
