@@ -175,7 +175,7 @@ class VoiceManager(context: Context) {
                     .header("Content-Type", "application/json")
                     .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
-                okHttp.newCall(req).execute().use { resp ->
+                httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use
                     val raw = resp.body?.string().orEmpty()
                     if (raw.isBlank()) return@use
