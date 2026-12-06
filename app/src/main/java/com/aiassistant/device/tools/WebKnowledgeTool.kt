@@ -95,7 +95,7 @@ class WebKnowledgeTool(private val prefs: PreferencesManager) {
                     .replace(Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
                     .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
                     .replace(Regex("<[^>]+>"), " ")
-                    .replace(rxWhitespace, " ")
+                    .replace(Regex("\\s+"), " ")
                     .trim()
                     .take(8000)
 
