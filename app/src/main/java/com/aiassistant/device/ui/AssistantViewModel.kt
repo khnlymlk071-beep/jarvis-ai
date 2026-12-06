@@ -395,7 +395,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 userMessage = trimmed,
                 apiKey = prefs.apiKey,
                 model = chosenModel,
-                systemPrompt = prefs.systemPrompt,
+                systemPrompt = effectivePrompt,
                 maxSteps = chosenMaxSteps,
                 requireConfirmationForSensitive = prefs.requireConfirmationForSensitiveTools,
                 onToolLog = { toolName, args, output, isError ->
