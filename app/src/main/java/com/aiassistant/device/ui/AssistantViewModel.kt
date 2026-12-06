@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aiassistant.device.agent.GeminiAgentEngine
 import com.aiassistant.device.agent.GeminiApiClient
+import com.aiassistant.device.agent.GeminiLiveClient
 import com.aiassistant.device.agent.JarvisProactiveMonitor
 import com.aiassistant.device.agent.ToolRegistry
 import com.aiassistant.device.data.ChatMessage
