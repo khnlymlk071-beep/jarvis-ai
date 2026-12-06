@@ -16,7 +16,12 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import com.aiassistant.device.MainActivity
+import com.aiassistant.device.data.MemoryManager
 import com.aiassistant.device.data.PreferencesManager
+import com.aiassistant.device.voice.VoiceManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.util.Calendar
 
 class JarvisOverlayService : Service() {
