@@ -33,13 +33,14 @@ class GeminiApiClient {
         model: String,
         systemInstruction: String,
         contents: JSONArray,
-        tools: JSONArray
+        tools: JSONArray,
+        disableThinking: Boolean = false
     ): Result<GeminiResponse> = withContext(Dispatchers.IO) {
         runCatching {
             val url =
                 "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
 
-            val bodyJson = JSONObject().apply {
+            fun buildBody(withNoThinking: Boolean): JSONObject = JSONObject().apply {
                 put("systemInstruction", JSONObject().apply {
                     put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
                 })
@@ -47,19 +48,48 @@ class GeminiApiClient {
                 if (tools.length() > 0) {
                     put("tools", JSONArray().put(JSONObject().put("functionDeclarations", tools)))
                 }
+                if (withNoThinking) {
+                    put("generationConfig", JSONObject().apply {
+                        put("thinkingConfig", JSONObject().apply {
+                            put("thinkingBudget", 0)
+                        })
+                    })
+                }
             }
 
-            val request = Request.Builder()
+            var reqBody = buildBody(disableThinking)
+            var request = Request.Builder()
                 .url(url)
-                .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .post(reqBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
+            var rawBody = ""
+            var success = false
+            var code = 0
             client.newCall(request).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    error("Gemini API error (${response.code}): $rawBody")
-                }
+                code = response.code
+                rawBody = response.body?.string().orEmpty()
+                success = response.isSuccessful
+            }
 
+            if (!success && disableThinking && code == 400 && rawBody.contains("thinking", ignoreCase = true)) {
+                reqBody = buildBody(false)
+                request = Request.Builder()
+                    .url(url)
+                    .post(reqBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    code = response.code
+                    rawBody = response.body?.string().orEmpty()
+                    success = response.isSuccessful
+                }
+            }
+
+            if (!success) {
+                error("Gemini API error ($code): $rawBody")
+            }
+
+            run {
                 val json = JSONObject(rawBody)
                 val candidates = json.optJSONArray("candidates")
                     ?: error("No candidates returned: $rawBody")

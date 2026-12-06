@@ -1,0 +1,315 @@
+package com.aiassistant.device.agent
+
+import android.annotation.SuppressLint
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.util.Base64
+import com.aiassistant.device.data.MemoryManager
+import com.aiassistant.device.data.PreferencesManager
+import com.aiassistant.device.tools.ToolRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class GeminiLiveClient(
+    private val prefs: PreferencesManager,
+    private val toolRegistry: ToolRegistry,
+    private val memoryManager: MemoryManager,
+    private val scope: CoroutineScope,
+    private val onStatus: (String) -> Unit,
+    private val onUserTranscript: (String) -> Unit,
+    private val onAssistantTranscript: (String) -> Unit,
+    private val onToolLog: (toolName: String, args: String, output: String, isError: Boolean) -> Unit,
+    private val onClosed: (String?) -> Unit
+) {
+    private val okClient = OkHttpClient.Builder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile private var webSocket: WebSocket? = null
+    @Volatile private var running = false
+    @Volatile private var setupReady = false
+    private var micJob: Job? = null
+    private var audioTrack: AudioTrack? = null
+    private val userTranscriptBuf = StringBuilder()
+    private val assistantTranscriptBuf = StringBuilder()
+
+    fun start() {
+        if (running) return
+        running = true
+        setupReady = false
+        initAudioTrack()
+
+        val wsUrl =
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${prefs.apiKey}"
+
+        val req = Request.Builder().url(wsUrl).build()
+        onStatus("מתחבר ל-Gemini Live (${prefs.liveModelName} / ${prefs.liveVoiceName})...")
+
+        webSocket = okClient.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                sendSetup(ws)
+            }
+
+            override fun onMessage(ws: WebSocket, text: String) {
+                handleServerMessage(ws, text)
+            }
+
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                val msg = t.message ?: "Live WebSocket error"
+                running = false
+                cleanupAudio()
+                onClosed(msg)
+            }
+
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                running = false
+                cleanupAudio()
+                onClosed(if (reason.isNotBlank()) "חיבור Live נסגר ($code): $reason" else null)
+            }
+        })
+    }
+
+    private fun initAudioTrack() {
+        val sampleRate = 24000
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(8192)
+
+        audioTrack = AudioTrack(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build(),
+            AudioFormat.Builder()
+                .setSampleRate(sampleRate)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build(),
+            minBuf,
+            AudioTrack.MODE_STREAM,
+            AudioManager.AUDIO_SESSION_ID_GENERATE
+        ).apply { play() }
+    }
+
+    private fun sendSetup(ws: WebSocket) {
+        val enrichedPrompt =
+            "Your name is ${prefs.assistantName}. Speak naturally, concisely, and warmly in the user's language (Hebrew or English). " +
+            "You are in real-time voice mode. Use your device tools when the user asks to act on the phone, and call consult_senior_ai (${prefs.seniorAdvisorModel}) for deep complex reasoning.
+" +
+            prefs.systemPrompt + memoryManager.getAllFactsFormatted()
+
+        val toolsArr = toolRegistry.getFunctionDeclarations()
+        val setup = JSONObject().apply {
+            put("setup", JSONObject().apply {
+                put("model", "models/${prefs.liveModelName}")
+                put("generationConfig", JSONObject().apply {
+                    put("responseModalities", JSONArray().put("AUDIO"))
+                    put("speechConfig", JSONObject().apply {
+                        put("voiceConfig", JSONObject().apply {
+                            put("prebuiltVoiceConfig", JSONObject().apply {
+                                put("voiceName", prefs.liveVoiceName)
+                            })
+                        })
+                    })
+                })
+                put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", enrichedPrompt)))
+                })
+                if (toolsArr.length() > 0) {
+                    put("tools", JSONArray().put(JSONObject().put("functionDeclarations", toolsArr)))
+                }
+                put("inputAudioTranscription", JSONObject())
+                put("outputAudioTranscription", JSONObject())
+            })
+        }
+        ws.send(setup.toString())
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startMicStreaming(ws: WebSocket) {
+        micJob?.cancel()
+        micJob = scope.launch(Dispatchers.IO) {
+            val sampleRate = 16000
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(3200)
+
+            val recorder = try {
+                AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf
+                )
+            } catch (_: Throwable) {
+                null
+            } ?: return@launch
+
+            val chunk = ByteArray(1600)
+            try {
+                recorder.startRecording()
+                while (running && setupReady) {
+                    val read = recorder.read(chunk, 0, chunk.size)
+                    if (read > 0) {
+                        val b64 = Base64.encodeToString(chunk, 0, read, Base64.NO_WRAP)
+                        val payload = JSONObject().apply {
+                            put("realtimeInput", JSONObject().apply {
+                                put("mediaChunks", JSONArray().put(JSONObject().apply {
+                                    put("mimeType", "audio/pcm;rate=16000")
+                                    put("data", b64)
+                                }))
+                            })
+                        }
+                        ws.send(payload.toString())
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try {
+                    recorder.stop()
+                    recorder.release()
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun handleServerMessage(ws: WebSocket, text: String) {
+        try {
+            val json = JSONObject(text)
+            if (json.has("setupComplete")) {
+                setupReady = true
+                onStatus("מחובר בזמן אמת (${prefs.liveVoiceName}) — דבר עכשיו!")
+                startMicStreaming(ws)
+                return
+            }
+
+            val serverContent = json.optJSONObject("serverContent")
+            if (serverContent != null) {
+                if (serverContent.optBoolean("interrupted", false)) {
+                    try {
+                        audioTrack?.pause()
+                        audioTrack?.flush()
+                        audioTrack?.play()
+                    } catch (_: Throwable) {}
+                }
+
+                val inTrans = serverContent.optJSONObject("inputTranscription")?.optString("text").orEmpty()
+                if (inTrans.isNotEmpty()) {
+                    userTranscriptBuf.append(inTrans)
+                }
+
+                val outTrans = serverContent.optJSONObject("outputTranscription")?.optString("text").orEmpty()
+                if (outTrans.isNotEmpty()) {
+                    assistantTranscriptBuf.append(outTrans)
+                }
+
+                val modelTurn = serverContent.optJSONObject("modelTurn")
+                val parts = modelTurn?.optJSONArray("parts")
+                if (parts != null) {
+                    for (i in 0 until parts.length()) {
+                        val p = parts.getJSONObject(i)
+                        val inlineData = p.optJSONObject("inlineData")
+                        if (inlineData != null) {
+                            val mime = inlineData.optString("mimeType")
+                            if (mime.startsWith("audio/pcm")) {
+                                val pcm = Base64.decode(inlineData.optString("data"), Base64.DEFAULT)
+                                audioTrack?.write(pcm, 0, pcm.size)
+                            }
+                        }
+                    }
+                }
+
+                if (serverContent.optBoolean("turnComplete", false)) {
+                    val u = userTranscriptBuf.toString().trim()
+                    val a = assistantTranscriptBuf.toString().trim()
+                    userTranscriptBuf.clear()
+                    assistantTranscriptBuf.clear()
+                    if (u.isNotEmpty()) onUserTranscript(u)
+                    if (a.isNotEmpty()) onAssistantTranscript(a)
+                }
+            }
+
+            val toolCall = json.optJSONObject("toolCall")
+            val calls = toolCall?.optJSONArray("functionCalls")
+            if (calls != null && calls.length() > 0) {
+                scope.launch(Dispatchers.IO) {
+                    val responses = JSONArray()
+                    for (i in 0 until calls.length()) {
+                        val c = calls.getJSONObject(i)
+                        val id = c.optString("id")
+                        val name = c.optString("name")
+                        val args = c.optJSONObject("args") ?: JSONObject()
+                        val res = toolRegistry.executeTool(name, args)
+                        onToolLog(name, args.toString(), res.outputJson.toString(), res.isError)
+                        responses.put(JSONObject().apply {
+                            if (id.isNotEmpty()) put("id", id)
+                            put("name", name)
+                            put("response", res.outputJson)
+                        })
+                    }
+                    val respMsg = JSONObject().apply {
+                        put("toolResponse", JSONObject().apply {
+                            put("functionResponses", responses)
+                        })
+                    }
+                    ws.send(respMsg.toString())
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    fun sendTextTurn(message: String) {
+        val ws = webSocket ?: return
+        if (!setupReady) return
+        val msg = JSONObject().apply {
+            put("clientContent", JSONObject().apply {
+                put("turns", JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", message)))
+                }))
+                put("turnComplete", true)
+            })
+        }
+        ws.send(msg.toString())
+    }
+
+    fun stop() {
+        running = false
+        setupReady = false
+        micJob?.cancel()
+        micJob = null
+        try {
+            webSocket?.close(1000, "User stopped")
+        } catch (_: Throwable) {}
+        webSocket = null
+        cleanupAudio()
+    }
+
+    private fun cleanupAudio() {
+        try {
+            audioTrack?.stop()
+            audioTrack?.release()
+        } catch (_: Throwable) {}
+        audioTrack = null
+    }
+}

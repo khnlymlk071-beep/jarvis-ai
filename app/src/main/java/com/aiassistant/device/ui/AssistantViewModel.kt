@@ -62,6 +62,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var activeJob: Job? = null
     private var listenJob: Job? = null
     private var monitorJob: Job? = null
+    private var liveClient: GeminiLiveClient? = null
 
     init {
         startProactiveMonitoring()
@@ -142,11 +143,70 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val next = !_handsFreeMode.value
         _handsFreeMode.value = next
         if (next) {
-            startVoiceCaptureLoop()
+            if (prefs.useGeminiLiveVoice) {
+                startGeminiLiveSession()
+            } else {
+                startVoiceCaptureLoop()
+            }
         } else {
+            liveClient?.stop()
+            liveClient = null
             listenJob?.cancel()
             _isListening.value = false
         }
+    }
+
+    private fun startGeminiLiveSession() {
+        if (prefs.apiKey.isBlank()) {
+            _messages.value = _messages.value + ChatMessage(
+                role = MessageRole.ASSISTANT,
+                text = "חסר מפתח Gemini API בהגדרות.",
+                isError = true
+            )
+            _handsFreeMode.value = false
+            return
+        }
+        liveClient?.stop()
+        _isListening.value = true
+        liveClient = GeminiLiveClient(
+            prefs = prefs,
+            toolRegistry = toolRegistry,
+            memoryManager = memoryManager,
+            scope = viewModelScope,
+            onStatus = { status ->
+                _messages.value = _messages.value + ChatMessage(
+                    role = MessageRole.TOOL_LOG,
+                    toolName = "GeminiLive",
+                    text = status
+                )
+            },
+            onUserTranscript = { txt ->
+                _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = "🎙️ $txt")
+            },
+            onAssistantTranscript = { txt ->
+                _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = txt)
+            },
+            onToolLog = { name, args, out, isErr ->
+                _messages.value = _messages.value + ChatMessage(
+                    role = MessageRole.TOOL_LOG,
+                    toolName = name,
+                    toolArgs = args,
+                    text = out,
+                    isError = isErr
+                )
+            },
+            onClosed = { err ->
+                _isListening.value = false
+                _handsFreeMode.value = false
+                if (!err.isNullOrBlank()) {
+                    _messages.value = _messages.value + ChatMessage(
+                        role = MessageRole.ASSISTANT,
+                        text = err,
+                        isError = true
+                    )
+                }
+            }
+        ).also { it.start() }
     }
 
     fun startVoiceInputOnce() {

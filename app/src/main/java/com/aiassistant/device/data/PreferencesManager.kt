@@ -14,12 +14,24 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putString("google_oauth_token", value.trim()).apply()
 
     var modelName: String
-        get() = prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash"
+        get() = prefs.getString("gemini_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
         set(value) = prefs.edit().putString("gemini_model", value.trim()).apply()
 
     var seniorAdvisorModel: String
         get() = prefs.getString("senior_advisor_model", "gemini-2.5-pro") ?: "gemini-2.5-pro"
         set(value) = prefs.edit().putString("senior_advisor_model", value.trim()).apply()
+
+    var liveModelName: String
+        get() = prefs.getString("gemini_live_model", "gemini-3.8-live") ?: "gemini-3.8-live"
+        set(value) = prefs.edit().putString("gemini_live_model", value.trim()).apply()
+
+    var liveVoiceName: String
+        get() = prefs.getString("gemini_live_voice", "Charon") ?: "Charon"
+        set(value) = prefs.edit().putString("gemini_live_voice", value.trim()).apply()
+
+    var useGeminiLiveVoice: Boolean
+        get() = prefs.getBoolean("use_gemini_live_voice", true)
+        set(value) = prefs.edit().putBoolean("use_gemini_live_voice", value).apply()
 
     var floatingHudEnabled: Boolean
         get() = prefs.getBoolean("floating_hud_enabled", false)

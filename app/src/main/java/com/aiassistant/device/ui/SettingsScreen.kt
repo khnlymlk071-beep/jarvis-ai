@@ -36,6 +36,9 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
     var oauthToken by remember { mutableStateOf(viewModel.prefs.googleOAuthToken) }
     var modelName by remember { mutableStateOf(viewModel.prefs.modelName) }
     var seniorModel by remember { mutableStateOf(viewModel.prefs.seniorAdvisorModel) }
+    var liveModelName by remember { mutableStateOf(viewModel.prefs.liveModelName) }
+    var liveVoiceName by remember { mutableStateOf(viewModel.prefs.liveVoiceName) }
+    var useLiveVoice by remember { mutableStateOf(viewModel.prefs.useGeminiLiveVoice) }
     var systemPrompt by remember { mutableStateOf(viewModel.prefs.systemPrompt) }
     var runScreenOff by remember { mutableStateOf(viewModel.prefs.runWhenScreenOff) }
     var floatingHud by remember { mutableStateOf(viewModel.prefs.floatingHudEnabled) }
@@ -91,9 +94,39 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
             OutlinedTextField(
                 value = modelName,
                 onValueChange = { modelName = it },
-                label = { Text("מודל ראשי מהיר (למשל gemini-2.5-flash)") },
+                label = { Text("מודל שיחה ומשימות מהיר (gemini-3.5-flash-lite)") },
                 modifier = Modifier.fillMaxWidth()
             )
+
+            OutlinedTextField(
+                value = liveModelName,
+                onValueChange = { liveModelName = it },
+                label = { Text("מודל Gemini Live לשיחה קולית בזמן אמת (gemini-3.8-live)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text("קול גברי של Gemini Live:")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Charon", "Orus", "Fenrir", "Puck").forEach { v ->
+                    FilterChip(
+                        selected = liveVoiceName == v,
+                        onClick = { liveVoiceName = v },
+                        label = { Text(v) }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("שיחה רציפה דרך Gemini Live (מהיר + קול טבעי)")
+                Switch(checked = useLiveVoice, onCheckedChange = { useLiveVoice = it })
+            }
 
             OutlinedTextField(
                 value = voicePitchStr,
@@ -240,6 +273,9 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
                     viewModel.prefs.googleOAuthToken = oauthToken
                     viewModel.prefs.modelName = modelName
                     viewModel.prefs.seniorAdvisorModel = seniorModel
+                    viewModel.prefs.liveModelName = liveModelName
+                    viewModel.prefs.liveVoiceName = liveVoiceName
+                    viewModel.prefs.useGeminiLiveVoice = useLiveVoice
                     viewModel.prefs.systemPrompt = systemPrompt
                     viewModel.prefs.requireConfirmationForSensitiveTools = confirmSensitive
                     viewModel.prefs.autoSpeakResponses = autoSpeak

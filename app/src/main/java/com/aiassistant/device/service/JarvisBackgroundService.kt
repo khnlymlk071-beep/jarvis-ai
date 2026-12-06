@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import com.aiassistant.device.MainActivity
 import com.aiassistant.device.agent.GeminiAgentEngine
 import com.aiassistant.device.agent.GeminiApiClient
+import com.aiassistant.device.agent.GeminiLiveClient
 import com.aiassistant.device.agent.ToolRegistry
 import com.aiassistant.device.data.MemoryManager
 import com.aiassistant.device.data.PreferencesManager

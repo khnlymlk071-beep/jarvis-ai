@@ -97,7 +97,8 @@ class GeminiAgentEngine(
                 model = model,
                 systemInstruction = enrichedPrompt,
                 contents = conversationHistory,
-                tools = toolDeclarations
+                tools = toolDeclarations,
+                disableThinking = true
             )
 
             val response = responseResult.getOrElse { return Result.failure(it) }
