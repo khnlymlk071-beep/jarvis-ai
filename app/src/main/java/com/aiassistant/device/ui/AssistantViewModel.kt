@@ -549,8 +549,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         // 1. Fast Opener + Typer for Google Chat / Notifications ("שלח ל<שם> <הודעה>")
         val qNoReturn = rxStripReturn.replace(q, "").trim()
         val cleanMsgInput = qNoReturn.removePrefix(prefs.assistantName.lowercase()).removePrefix("ג'ארוויס").removePrefix("גרוויס").trim()
-        if ((cleanMsgInput.startsWith("שלח ל") || cleanMsgInput.startsWith("תשלח ל")) && !cleanMsgInput.contains("sms") && !cleanMsgInput.contains("סמס") && !cleanMsgInput.contains("מייל")) {
-            val rest = cleanMsgInput.removePrefix("שלח ל").removePrefix("תשלח ל").trim()
+        if ((cleanMsgInput.startsWith("שלח הודעה ל") || cleanMsgInput.startsWith("תשלח הודעה ל") || cleanMsgInput.startsWith("שלח ל") || cleanMsgInput.startsWith("תשלח ל")) && !cleanMsgInput.contains("sms") && !cleanMsgInput.contains("סמס") && !cleanMsgInput.contains("מייל")) {
+            val rest = cleanMsgInput
+                .removePrefix("תשלח הודעה ל")
+                .removePrefix("שלח הודעה ל")
+                .removePrefix("תשלח ל")
+                .removePrefix("שלח ל")
+                .trim()
             val words = rest.split(rxWhitespace).filter { it.isNotBlank() }
             if (words.size >= 2) {
                 val targetName = if (words.size >= 3) "${words[0]} ${words[1]}" else words[0]
@@ -567,21 +572,67 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     } else null
                     if (altRes != null && !altRes.has("error")) return@launch
 
-                    // Opener + Typer on Google Chat
+                    // Opener + Typer on Google Chat (with polling + search fallback + physical tap fallback)
                     toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", "Chat"))
-                    kotlinx.coroutines.delay(700)
                     val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                     if (acc != null) {
-                        val clickRes = acc.clickNodeByText(targetName)
-                        val finalBody = if (clickRes.has("error") && words.size >= 3) {
-                            acc.clickNodeByText(words[0])
-                            words.drop(1).joinToString(" ")
-                        } else msgBody
-                        kotlinx.coroutines.delay(450)
-                        acc.typeIntoFocusedOrEditable(finalBody)
-                        kotlinx.coroutines.delay(200)
-                        val sent = acc.clickNodeByText("שלח")
-                        if (sent.has("error")) acc.clickNodeByText("Send")
+                        var clickedName: String? = null
+                        var finalBody = msgBody
+                        for (attempt in 0 until 6) {
+                            kotlinx.coroutines.delay(250)
+                            if (!acc.clickNodeByText(targetName).has("error")) {
+                                clickedName = targetName
+                                break
+                            }
+                            if (words.size >= 3 && !acc.clickNodeByText(words[0]).has("error")) {
+                                clickedName = words[0]
+                                finalBody = words.drop(1).joinToString(" ")
+                                break
+                            }
+                        }
+                        if (clickedName == null) {
+                            val searchClicked = !acc.clickNodeByText("חיפוש").has("error") ||
+                                !acc.clickNodeByText("Search").has("error") ||
+                                !acc.clickNodeByText("צ'אט חדש").has("error") ||
+                                !acc.clickNodeByText("New chat").has("error")
+                            if (searchClicked) {
+                                kotlinx.coroutines.delay(400)
+                                acc.typeIntoFocusedOrEditable(targetName)
+                                for (attempt in 0 until 6) {
+                                    kotlinx.coroutines.delay(250)
+                                    if (!acc.clickNodeByText(targetName).has("error")) {
+                                        clickedName = targetName
+                                        break
+                                    }
+                                    if (words.size >= 3 && !acc.clickNodeByText(words[0]).has("error")) {
+                                        clickedName = words[0]
+                                        finalBody = words.drop(1).joinToString(" ")
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                        if (clickedName != null) {
+                            var readyToType = false
+                            for (w in 0 until 10) {
+                                kotlinx.coroutines.delay(250)
+                                if (acc.hasEditableField()) {
+                                    readyToType = true
+                                    break
+                                }
+                                if (w == 2) {
+                                    acc.tapNodeByText(clickedName)
+                                }
+                            }
+                            if (readyToType) {
+                                acc.typeIntoFocusedOrEditable(finalBody)
+                                kotlinx.coroutines.delay(300)
+                                val sendLabels = listOf("שלח הודעה", "שליחה", "שלח", "Send message", "Send")
+                                for (lbl in sendLabels) {
+                                    if (!acc.clickNodeByText(lbl).has("error")) break
+                                }
+                            }
+                        }
                     }
                     val retMatch = rxReturnTarget.find(q)
                     if (retMatch != null) {
@@ -624,6 +675,52 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }
                     return "פותח את $mappedApp ומקליד $searchQuery, אדוני."
+                }
+            }
+        }
+
+        // 3. Fast Search ("חפש ב<אפליקציה> <שאילתה>" / "תחפש ב<אפליקציה> <שאילתה>")
+        if (cleanMsgInput.startsWith("חפש ") || cleanMsgInput.startsWith("תחפש ") || cleanMsgInput.startsWith("תבדוק ב") || cleanMsgInput.startsWith("search ")) {
+            val afterVerb = cleanMsgInput
+                .removePrefix("תחפש ")
+                .removePrefix("חפש ")
+                .removePrefix("תבדוק ")
+                .removePrefix("search ")
+                .trim()
+            val matchedAlias = appAliases.entries.firstOrNull { (k, _) ->
+                afterVerb.startsWith("ב$k ") || afterVerb.startsWith("$k ") || afterVerb.endsWith(" ב$k")
+            }
+            if (matchedAlias != null) {
+                val mappedApp = matchedAlias.value
+                val k = matchedAlias.key
+                val searchQuery = when {
+                    afterVerb.startsWith("ב$k ") -> afterVerb.removePrefix("ב$k ").trim()
+                    afterVerb.startsWith("$k ") -> afterVerb.removePrefix("$k ").trim()
+                    afterVerb.endsWith(" ב$k") -> afterVerb.removeSuffix(" ב$k").trim()
+                    else -> ""
+                }
+                if (searchQuery.isNotBlank()) {
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val enc = java.net.URLEncoder.encode(searchQuery, "UTF-8")
+                        when (mappedApp) {
+                            "YouTube" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
+                            "Google" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.google.com/search?q=$enc"))
+                            "Maps" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "geo:0,0?q=$enc"))
+                            "Google Play" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "market://search?q=$enc"))
+                            else -> {
+                                toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mappedApp))
+                                kotlinx.coroutines.delay(700)
+                                val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+                                if (acc != null) {
+                                    val sBtn = acc.clickNodeByText("חיפוש")
+                                    if (sBtn.has("error")) acc.clickNodeByText("Search")
+                                    kotlinx.coroutines.delay(350)
+                                    acc.typeIntoFocusedOrEditable(searchQuery)
+                                }
+                            }
+                        }
+                    }
+                    return "מחפש ב-$mappedApp: $searchQuery, אדוני."
                 }
             }
         }

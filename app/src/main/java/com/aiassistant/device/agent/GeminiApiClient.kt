@@ -103,7 +103,7 @@ class GeminiApiClient {
                     }
 
                     if (success) break@outer
-                    if (code != 429 && code != 404) break@outer
+                    if (code != 429 && code != 404 && code != 500 && code != 502 && code != 503 && code != 504) break@outer
                 }
             }
 

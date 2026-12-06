@@ -67,10 +67,25 @@ class AssistantAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun clickNodeByText(query: String): JSONObject {
+    fun hasEditableField(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        return findFirstEditable(root) != null
+    }
+
+    fun tapNodeByText(query: String): JSONObject {
         val root = rootInActiveWindow
             ?: return JSONObject().put("error", "No active window.")
-        val target = findNodeByText(root, query)
+        val target = findNodeByText(root, query, skipEditable = true)
+            ?: return JSONObject().put("error", "No UI element found matching '$query'.")
+        val rect = Rect()
+        target.getBoundsInScreen(rect)
+        return tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
+    }
+
+    fun clickNodeByText(query: String, skipEditable: Boolean = true): JSONObject {
+        val root = rootInActiveWindow
+            ?: return JSONObject().put("error", "No active window.")
+        val target = findNodeByText(root, query, skipEditable)
             ?: return JSONObject().put("error", "No UI element found matching '$query'.")
 
         var clickable: AccessibilityNodeInfo? = target
@@ -85,15 +100,17 @@ class AssistantAccessibilityService : AccessibilityService() {
         return tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
     }
 
-    private fun findNodeByText(node: AccessibilityNodeInfo, query: String): AccessibilityNodeInfo? {
-        val text = node.text?.toString().orEmpty()
-        val desc = node.contentDescription?.toString().orEmpty()
-        if (text.contains(query, ignoreCase = true) || desc.contains(query, ignoreCase = true)) {
-            return node
+    private fun findNodeByText(node: AccessibilityNodeInfo, query: String, skipEditable: Boolean = true): AccessibilityNodeInfo? {
+        if (!(skipEditable && node.isEditable)) {
+            val text = node.text?.toString().orEmpty()
+            val desc = node.contentDescription?.toString().orEmpty()
+            if (text.contains(query, ignoreCase = true) || desc.contains(query, ignoreCase = true)) {
+                return node
+            }
         }
         for (i in 0 until node.childCount) {
             node.getChild(i)?.let { child ->
-                findNodeByText(child, query)?.let { return it }
+                findNodeByText(child, query, skipEditable)?.let { return it }
             }
         }
         return null
