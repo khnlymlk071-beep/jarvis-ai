@@ -19,6 +19,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -66,6 +67,10 @@ class GeminiLiveClient(
 
             override fun onMessage(ws: WebSocket, text: String) {
                 handleServerMessage(ws, text)
+            }
+
+            override fun onMessage(ws: WebSocket, bytes: ByteString) {
+                handleServerMessage(ws, bytes.utf8())
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {

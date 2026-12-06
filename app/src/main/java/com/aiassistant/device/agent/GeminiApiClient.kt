@@ -72,7 +72,7 @@ class GeminiApiClient {
                 success = response.isSuccessful
             }
 
-            if (!success && disableThinking && code == 400 && rawBody.contains("thinking", ignoreCase = true)) {
+            if (!success && disableThinking && code == 400) {
                 reqBody = buildBody(false)
                 request = Request.Builder()
                     .url(url)
