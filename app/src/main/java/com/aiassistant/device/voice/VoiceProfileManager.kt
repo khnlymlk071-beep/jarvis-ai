@@ -79,7 +79,7 @@ class VoiceProfileManager(
                 val avgAmp = energy / read
                 val chunkMs = (read * 1000L) / sampleRate
 
-                if (avgAmp > 1200.0) {
+                if (avgAmp > 600.0) {
                     speechStarted = true
                     silentMs = 0L
                 } else if (speechStarted) {

@@ -8,6 +8,9 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.media.MediaRecorder
 import android.util.Base64
 import com.aiassistant.device.data.MemoryManager
@@ -165,7 +168,7 @@ class GeminiLiveClient(
 
             val recorder = try {
                 AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
@@ -174,6 +177,10 @@ class GeminiLiveClient(
             } catch (_: Throwable) {
                 null
             } ?: return@launch
+
+            val agc = try { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(recorder.audioSessionId)?.apply { enabled = true } else null } catch (_: Throwable) { null }
+            val ns = try { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true } else null } catch (_: Throwable) { null }
+            val aec = try { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(recorder.audioSessionId)?.apply { enabled = true } else null } catch (_: Throwable) { null }
 
             val chunk = ByteArray(1600)
             var lastVoiceMs = System.currentTimeMillis()
@@ -191,8 +198,18 @@ class GeminiLiveClient(
                             idx += 2
                         }
                         val avgAmp = if (read >= 2) sum / (read / 2) else 0.0
-                        if (avgAmp > 850.0) {
+                        if (avgAmp > 450.0) {
                             lastVoiceMs = now
+                        }
+                        if (avgAmp in 200.0..3500.0) {
+                            var j = 0
+                            while (j + 1 < read) {
+                                val rawSample = ((chunk[j + 1].toInt() shl 8) or (chunk[j].toInt() and 0xFF)).toShort().toInt()
+                                val boosted = (rawSample * 2).coerceIn(-32768, 32767)
+                                chunk[j] = (boosted and 0xFF).toByte()
+                                chunk[j + 1] = ((boosted shr 8) and 0xFF).toByte()
+                                j += 2
+                            }
                         }
                         // Eco Battery: only transmit audio over radio while speaking (+ 2.5s tail)
                         if (!prefs.ecoBatteryMode || (now - lastVoiceMs) <= 2500L) {
@@ -215,6 +232,9 @@ class GeminiLiveClient(
                 }
             } catch (_: Throwable) {
             } finally {
+                try { agc?.release() } catch (_: Throwable) {}
+                try { ns?.release() } catch (_: Throwable) {}
+                try { aec?.release() } catch (_: Throwable) {}
                 try {
                     recorder.stop()
                     recorder.release()
@@ -276,7 +296,7 @@ class GeminiLiveClient(
                     userTranscriptBuf.clear()
                     assistantTranscriptBuf.clear()
                     if (u.isNotEmpty()) onUserTranscript(u)
-                    if (a.isNotEmpty()) onAssistantTranscript(a)
+                    if (a.isNotEmpty() && !a.contains("[SILENT]")) onAssistantTranscript(a)
                 }
             }
 

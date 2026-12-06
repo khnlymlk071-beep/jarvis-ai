@@ -160,7 +160,7 @@ class VoiceManager(context: Context) {
                             put("text", text.take(1500))
                             put("annotations", JSONArray().put(JSONObject().apply {
                                 put("type", "speech_metadata")
-                                put("style", "calm, confident, articulate AI butler with steady natural pace")
+                                put("style", "refined British AI butler, calm, poised, crisp and authoritative")
                             }))
                         }))
                     }))

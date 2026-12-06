@@ -217,8 +217,55 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun startVoiceInputOnce() {
         if (_isRunning.value || _isListening.value) return
-        viewModelScope.launch {
-            captureAndProcessOnce()
+        val app = getApplication<Application>()
+        if (!SpeechRecognizer.isRecognitionAvailable(app)) {
+            viewModelScope.launch { captureAndProcessOnce() }
+            return
+        }
+        _isListening.value = true
+        try {
+            val sr = SpeechRecognizer.createSpeechRecognizer(app)
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            sr.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                    if (partial.isNotEmpty() && tryLocalInstantAction(partial) != null) {
+                        _isListening.value = false
+                        sr.destroy()
+                        sendMessage(partial)
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    _isListening.value = false
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                    sr.destroy()
+                    if (spoken.isNotEmpty()) {
+                        sendMessage(spoken)
+                    }
+                }
+                override fun onError(error: Int) {
+                    _isListening.value = false
+                    sr.destroy()
+                    if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        viewModelScope.launch { captureAndProcessOnce() }
+                    }
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            sr.startListening(intent)
+        } catch (_: Throwable) {
+            _isListening.value = false
+            viewModelScope.launch { captureAndProcessOnce() }
         }
     }
 
@@ -318,14 +365,31 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = trimmed)
+        val fastReply = tryLocalInstantAction(trimmed)
+        if (fastReply != null) {
+            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = fastReply)
+            if (prefs.autoSpeakResponses) voiceManager.speak(fastReply)
+            return
+        }
+        val isTaskMode = isMultiStepTaskRequest(trimmed)
+        val chosenModel = if (isTaskMode) prefs.seniorAdvisorModel else prefs.modelName
+        val chosenMaxSteps = if (isTaskMode) 25 else 6
+        if (isTaskMode) {
+            _messages.value = _messages.value + ChatMessage(
+                role = MessageRole.TOOL_LOG,
+                toolName = "TaskRouter",
+                text = "⚡ מצב משימה אוטונומי ($chosenModel + רוטציית סוכנים)"
+            )
+        }
         _isRunning.value = true
 
         activeJob = viewModelScope.launch {
             val result = agentEngine.runTurn(
                 userMessage = trimmed,
                 apiKey = prefs.apiKey,
-                model = prefs.modelName,
+                model = chosenModel,
                 systemPrompt = prefs.systemPrompt,
+                maxSteps = chosenMaxSteps,
                 requireConfirmationForSensitive = prefs.requireConfirmationForSensitiveTools,
                 onToolLog = { toolName, args, output, isError ->
                     _messages.value = _messages.value + ChatMessage(
@@ -382,6 +446,81 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         _isListening.value = false
         _handsFreeMode.value = false
         voiceManager.stopSpeaking()
+    }
+
+    private fun isMultiStepTaskRequest(input: String): Boolean {
+        val q = input.lowercase()
+        val taskKeywords = listOf(
+            "ואז", "אחר כך", "תקליד", "תדביק", "תכתוב", "תשלח", "תמלא",
+            "תתקין", "תוריד", "תחפש ות", "תבדוק ות", "תעשה", "משימה",
+            "then ", "type ", "paste ", "click ", "scroll ", "install ", "send "
+        )
+        return taskKeywords.any { q.contains(it) }
+    }
+
+    private fun tryLocalInstantAction(input: String): String? {
+        val q = input.trim().lowercase()
+        val appAliases = mapOf(
+            "יוטיוב" to "YouTube", "youtube" to "YouTube",
+            "וואטסאפ" to "WhatsApp", "ווטסאפ" to "WhatsApp", "whatsapp" to "WhatsApp",
+            "כרום" to "Chrome", "chrome" to "Chrome",
+            "הגדרות" to "Settings", "settings" to "Settings",
+            "מצלמה" to "Camera", "camera" to "Camera",
+            "מפות" to "Maps", "maps" to "Maps",
+            "ג'ימייל" to "Gmail", "גימייל" to "Gmail", "gmail" to "Gmail",
+            "טלפון" to "Phone", "חייגן" to "Phone",
+            "שעון" to "Clock", "ספוטיפיי" to "Spotify", "spotify" to "Spotify",
+            "טלגרם" to "Telegram", "telegram" to "Telegram",
+            "טיקטוק" to "TikTok", "tiktok" to "TikTok",
+            "אינסטגרם" to "Instagram", "instagram" to "Instagram",
+            "טרמוקס" to "Termux", "termux" to "Termux"
+        )
+        if (q.startsWith("פתח ") || q.startsWith("תפתח ") || q.startsWith("הפעל ") || q.startsWith("open ")) {
+            val rawTarget = q.removePrefix("פתח ").removePrefix("תפתח ").removePrefix("הפעל ").removePrefix("open ").removePrefix("את ").trim()
+            val mapped = appAliases.entries.firstOrNull { rawTarget.contains(it.key) }?.value ?: rawTarget
+            if (mapped.isNotBlank()) {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mapped))
+                }
+                return "פותח את $mapped, אדוני."
+            }
+        }
+        return when {
+            q in listOf("מה השעה", "מה השעה?", "what time is it") -> {
+                val now = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                "השעה $now, אדוני."
+            }
+            q.contains("הדלק פנס") || q.contains("תדליק פנס") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("toggle_flashlight", org.json.JSONObject().put("enable", true))
+                }
+                "הפנס דולק, אדוני."
+            }
+            q.contains("כבה פנס") || q.contains("תכבה פנס") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("toggle_flashlight", org.json.JSONObject().put("enable", false))
+                }
+                "הפנס כבוי, אדוני."
+            }
+            q.contains("הגבר ווליום") || q.contains("תגביר ווליום") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("adjust_volume", org.json.JSONObject().put("direction", "up"))
+                }
+                "מגביר ווליום, אדוני."
+            }
+            q.contains("הנמך ווליום") || q.contains("תנמיך ווליום") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("adjust_volume", org.json.JSONObject().put("direction", "down"))
+                }
+                "מנמיך ווליום, אדוני."
+            }
+            q.contains("מה הסוללה") || q.contains("כמה סוללה") -> {
+                val bm = getApplication<Application>().getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+                val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                "הסוללה ב-$pct%, אדוני."
+            }
+            else -> null
+        }
     }
 
     fun triggerMorningBriefing() {

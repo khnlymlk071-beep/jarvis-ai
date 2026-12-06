@@ -65,33 +65,38 @@ class GeminiApiClient {
             var success = false
             var code = 0
 
-            for (attempt in 0 until keyPool.size) {
-                val activeKey = keyPool[(startIdx + attempt) % keyPool.size]
-                var request = Request.Builder()
-                    .url(urlForKey(activeKey))
-                    .post(reqBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
-
-                client.newCall(request).execute().use { response ->
-                    code = response.code
-                    rawBody = response.body?.string().orEmpty()
-                    success = response.isSuccessful
-                }
-
-                if (!success && disableThinking && code == 400) {
-                    reqBody = buildBody(false)
-                    request = Request.Builder()
-                        .url(urlForKey(activeKey))
+            val freeModels = listOf(model, "gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-2.5-pro").distinct()
+            outer@ for (activeModel in freeModels) {
+                val modelUrlBase = "https://generativelanguage.googleapis.com/v1beta/models/$activeModel:generateContent?key="
+                for (attempt in 0 until keyPool.size) {
+                    val activeKey = keyPool[(startIdx + attempt) % keyPool.size]
+                    var request = Request.Builder()
+                        .url("$modelUrlBase$activeKey")
                         .post(reqBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                         .build()
+
                     client.newCall(request).execute().use { response ->
                         code = response.code
                         rawBody = response.body?.string().orEmpty()
                         success = response.isSuccessful
                     }
-                }
 
-                if (success || code != 429) break
+                    if (!success && disableThinking && code == 400) {
+                        reqBody = buildBody(false)
+                        request = Request.Builder()
+                            .url("$modelUrlBase$activeKey")
+                            .post(reqBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                            .build()
+                        client.newCall(request).execute().use { response ->
+                            code = response.code
+                            rawBody = response.body?.string().orEmpty()
+                            success = response.isSuccessful
+                        }
+                    }
+
+                    if (success) break@outer
+                    if (code != 429 && code != 404) break@outer
+                }
             }
 
             if (!success) {
