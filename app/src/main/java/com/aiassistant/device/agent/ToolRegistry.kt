@@ -93,6 +93,31 @@ class ToolRegistry(
             .put("note", "Tell the user briefly you are handling it now, and keep listening.")
     }
 
+    private suspend fun executeExpertDebate(topic: String): JSONObject = coroutineScope {
+        try {
+            val proJob = async(Dispatchers.IO) {
+                val c = JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", "Argue the best opportunities & upside for: $topic")))
+                })
+                apiClient.generateContent(prefs.apiKey, prefs.modelName, "Be concise and persuasive.", c, JSONArray(), true).getOrNull()?.text ?: ""
+            }
+            val conJob = async(Dispatchers.IO) {
+                val c = JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", "Identify the biggest risks, hidden traps & downsides for: $topic")))
+                })
+                apiClient.generateContent(prefs.apiKey, prefs.modelName, "Be concise and critical.", c, JSONArray(), true).getOrNull()?.text ?: ""
+            }
+            val pro = proJob.await()
+            val con = conJob.await()
+            val verdict = seniorAdvisorTool.consult("Synthesize a sharp final recommendation from these 2 viewpoints on: $topic", "PRO: $pro\nCON: $con")
+            JSONObject().put("pro", pro).put("con", con).put("verdict", verdict)
+        } catch (e: Throwable) {
+            JSONObject().put("error", e.message ?: "Debate failed")
+        }
+    }
+
     private suspend fun executeParallelSubAgents(tasksJsonStr: String): JSONObject = coroutineScope {
         try {
             val arr = JSONArray(tasksJsonStr)
@@ -202,6 +227,9 @@ class ToolRegistry(
             "goal" to prop("string", "Full task instructions for the background worker agent"),
             "model" to prop("string", "Optional model, e.g. gemini-3.5-flash-lite or gemini-2.5-pro")
         ), listOf("goal")))
+        put(decl("run_expert_debate", "DEBATE MODE: Run 2 parallel expert agents (Pro/Optimizer vs. Skeptic/Risk) and synthesize a balanced gemini-2.5-pro verdict for big decisions.", mapOf(
+            "topic" to prop("string", "The decision or complex question to debate")
+        ), listOf("topic")))
         put(decl("run_parallel_agents", "Spawn up to 4 independent AI sub-agents in parallel so each handles one task simultaneously (e.g. one checks web, one checks notifications, one plans with gemini-2.5-pro) for maximum speed.", mapOf(
             "tasks_json" to prop("string", "JSON array of tasks, e.g. [{'role':'web','goal':'...','model':'gemini-3.5-flash-lite'}]")
         ), listOf("tasks_json")))
@@ -343,6 +371,9 @@ class ToolRegistry(
                 )
                 "dispatch_background_task" -> ToolExecutionResult(
                     dispatchBackgroundWorker(args.getString("goal"), args.optString("model", prefs.modelName))
+                )
+                "run_expert_debate" -> ToolExecutionResult(
+                    executeExpertDebate(args.getString("topic"))
                 )
                 "run_parallel_agents" -> ToolExecutionResult(
                     executeParallelSubAgents(args.getString("tasks_json"))

@@ -14,6 +14,19 @@ class MemoryManager(context: Context) {
     }
 
     fun getDailyTelemetry(): String = telemetryPrefs.getString("events", "") ?: ""
+
+    fun saveMacro(triggerPhrase: String, toolName: String, argsJson: String) {
+        val key = "macro_" + triggerPhrase.trim().lowercase().hashCode()
+        telemetryPrefs.edit().putString(key, "$toolName||$argsJson").apply()
+    }
+
+    fun findMacro(triggerPhrase: String): Pair<String, String>? {
+        val key = "macro_" + triggerPhrase.trim().lowercase().hashCode()
+        val raw = telemetryPrefs.getString(key, null) ?: return null
+        val idx = raw.indexOf("||")
+        if (idx <= 0) return null
+        return raw.substring(0, idx) to raw.substring(idx + 2)
+    }
     private val prefs = context.getSharedPreferences("jarvis_memory_store", Context.MODE_PRIVATE)
 
     fun saveFact(key: String, fact: String): JSONObject {

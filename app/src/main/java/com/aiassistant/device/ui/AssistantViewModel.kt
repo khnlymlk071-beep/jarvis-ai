@@ -68,9 +68,16 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var listenJob: Job? = null
     private var monitorJob: Job? = null
     private var liveClient: GeminiLiveClient? = null
+    private var preWarmedRecognizer: SpeechRecognizer? = null
 
     init {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { apiClient.preWarm(); voiceManager.preWarmCommonPhrases() }
+        try {
+            val app = getApplication<Application>()
+            if (SpeechRecognizer.isRecognitionAvailable(app)) {
+                preWarmedRecognizer = SpeechRecognizer.createSpeechRecognizer(app)
+            }
+        } catch (_: Throwable) {}
         com.aiassistant.device.service.DailyCouncilReceiver.scheduleDailyAt2200(getApplication())
         startProactiveMonitoring()
     }
@@ -230,7 +237,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
         _isListening.value = true
         try {
-            val sr = SpeechRecognizer.createSpeechRecognizer(app)
+            val sr = preWarmedRecognizer?.also { preWarmedRecognizer = null } ?: SpeechRecognizer.createSpeechRecognizer(app)
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
@@ -536,6 +543,17 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 return "פותח את $mapped, אדוני."
             }
+        }
+        val cachedMacro = memoryManager.findMacro(input)
+        if (cachedMacro != null) {
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                toolRegistry.executeTool(cachedMacro.first, org.json.JSONObject(cachedMacro.second))
+            }
+            return "מבצע קיצור שמור, אדוני."
+        }
+        val nameLow = prefs.assistantName.lowercase()
+        if (q in listOf(nameLow, "היי $nameLow", "שלום $nameLow", "הלו $nameLow", "היי ג'ארוויס", "שלום ג'ארוויס", "ג'ארוויס", "hey jarvis", "jarvis")) {
+            return voiceManager.randomWakeAck(prefs.assistantName)
         }
         return when {
             q in listOf("מה השעה", "מה השעה?", "what time is it") -> {

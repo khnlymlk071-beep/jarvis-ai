@@ -75,6 +75,16 @@ class JarvisProactiveMonitor(private val context: Context) {
             }
         }
 
+        try {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            @Suppress("MissingPermission")
+            val loc = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+                ?: lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+            if (loc != null && loc.hasSpeed() && loc.speed > 5.0f) {
+                signals.add("User appears to be driving/traveling (${(loc.speed * 3.6f).toInt()} km/h)—offer navigation or music.")
+            }
+        } catch (_: Throwable) {}
+
         return if (signals.isEmpty()) null else signals.joinToString(" ")
     }
 }

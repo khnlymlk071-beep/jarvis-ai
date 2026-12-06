@@ -8,8 +8,10 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import com.aiassistant.device.data.PreferencesManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -120,13 +122,33 @@ class VoiceManager(context: Context) {
             }
         } else if (prefs.apiKey.isNotBlank()) {
             CoroutineScope(Dispatchers.IO).launch {
-                val wav = fetchGeminiTtsAudio(text, prefs.getPrimaryApiKey(), prefs.liveVoiceName)
-                if (wav != null) {
-                    withContext(Dispatchers.Main) {
-                        playMp3File(wav) { onDone?.invoke() }
+                val key = prefs.getPrimaryApiKey()
+                val vName = prefs.liveVoiceName
+                val sentences = text.split(Regex("(?<=[.!?\\n])\\s+")).map { it.trim() }.filter { it.isNotBlank() }
+                if (sentences.size <= 1) {
+                    val wav = fetchGeminiTtsAudio(text, key, vName)
+                    if (wav != null) {
+                        withContext(Dispatchers.Main) { playMp3File(wav) { onDone?.invoke() } }
+                    } else {
+                        withContext(Dispatchers.Main) { speakWithAndroidTts(text, onDone) }
                     }
                 } else {
-                    withContext(Dispatchers.Main) { speakWithAndroidTts(text, onDone) }
+                    val first = fetchGeminiTtsAudio(sentences.first(), key, vName)
+                    val restText = sentences.drop(1).joinToString(" ")
+                    val restDeferred = kotlinx.coroutines.async { fetchGeminiTtsAudio(restText, key, vName) }
+                    if (first != null) {
+                        val firstDone = kotlinx.coroutines.CompletableDeferred<Unit>()
+                        withContext(Dispatchers.Main) { playMp3File(first) { firstDone.complete(Unit) } }
+                        firstDone.await()
+                        val second = restDeferred.await()
+                        if (second != null) {
+                            withContext(Dispatchers.Main) { playMp3File(second) { onDone?.invoke() } }
+                        } else {
+                            withContext(Dispatchers.Main) { onDone?.invoke() }
+                        }
+                    } else {
+                        withContext(Dispatchers.Main) { speakWithAndroidTts(text, onDone) }
+                    }
                 }
             }
         } else {
@@ -202,7 +224,70 @@ class VoiceManager(context: Context) {
             } catch (_: Throwable) {
             }
         }
+        // Fallback: standard generateContent with AUDIO modality
+        for (gcModel in listOf("gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts")) {
+            try {
+                val gcBody = JSONObject().apply {
+                    put("contents", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", "Say in a calm, refined British AI butler tone: ${text.take(1200)}")))
+                    }))
+                    put("generationConfig", JSONObject().apply {
+                        put("responseModalities", JSONArray().put("AUDIO"))
+                        put("speechConfig", JSONObject().apply {
+                            put("voiceConfig", JSONObject().apply {
+                                put("prebuiltVoiceConfig", JSONObject().apply {
+                                    put("voiceName", vName)
+                                })
+                            })
+                        })
+                    })
+                }
+                val req = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$gcModel:generateContent?key=$apiKey")
+                    .post(gcBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val raw = resp.body?.string().orEmpty()
+                    val inline = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                        ?.optJSONObject("inlineData") ?: return@use
+                    val b64 = inline.optString("data")
+                    val mime = inline.optString("mimeType")
+                    if (b64.isBlank()) return@use
+                    var bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                    if (!mime.contains("wav", ignoreCase = true) && !(bytes.size >= 4 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte())) {
+                        bytes = wrapPcmAsWav(bytes, 24000, 1, 16)
+                    }
+                    cachedFile.writeBytes(bytes)
+                    return cachedFile
+                }
+            } catch (_: Throwable) {}
+        }
         return null
+    }
+
+    private fun wrapPcmAsWav(pcm: ByteArray, sampleRate: Int, channels: Int, bitsPerSample: Int): ByteArray {
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+        val dataSize = pcm.size
+        val totalSize = 36 + dataSize
+        val header = ByteArray(44)
+        header[0] = 'R'.code.toByte(); header[1] = 'I'.code.toByte(); header[2] = 'F'.code.toByte(); header[3] = 'F'.code.toByte()
+        header[4] = (totalSize and 0xff).toByte(); header[5] = ((totalSize shr 8) and 0xff).toByte()
+        header[6] = ((totalSize shr 16) and 0xff).toByte(); header[7] = ((totalSize shr 24) and 0xff).toByte()
+        header[8] = 'W'.code.toByte(); header[9] = 'A'.code.toByte(); header[10] = 'V'.code.toByte(); header[11] = 'E'.code.toByte()
+        header[12] = 'f'.code.toByte(); header[13] = 'm'.code.toByte(); header[14] = 't'.code.toByte(); header[15] = ' '.code.toByte()
+        header[16] = 16; header[20] = 1; header[22] = channels.toByte()
+        header[24] = (sampleRate and 0xff).toByte(); header[25] = ((sampleRate shr 8) and 0xff).toByte()
+        header[26] = ((sampleRate shr 16) and 0xff).toByte(); header[27] = ((sampleRate shr 24) and 0xff).toByte()
+        header[28] = (byteRate and 0xff).toByte(); header[29] = ((byteRate shr 8) and 0xff).toByte()
+        header[30] = ((byteRate shr 16) and 0xff).toByte(); header[31] = ((byteRate shr 24) and 0xff).toByte()
+        header[32] = (channels * bitsPerSample / 8).toByte(); header[34] = bitsPerSample.toByte()
+        header[36] = 'd'.code.toByte(); header[37] = 'a'.code.toByte(); header[38] = 't'.code.toByte(); header[39] = 'a'.code.toByte()
+        header[40] = (dataSize and 0xff).toByte(); header[41] = ((dataSize shr 8) and 0xff).toByte()
+        header[42] = ((dataSize shr 16) and 0xff).toByte(); header[43] = ((dataSize shr 24) and 0xff).toByte()
+        return header + pcm
     }
 
     private fun speakWithAndroidTts(text: String, onDone: (() -> Unit)?) {
