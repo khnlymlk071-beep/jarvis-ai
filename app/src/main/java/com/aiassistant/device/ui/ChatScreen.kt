@@ -55,7 +55,11 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
     val isListening by viewModel.isListening.collectAsState()
     val handsFree by viewModel.handsFreeMode.collectAsState()
     val pendingConfirmation by viewModel.pendingConfirmation.collectAsState()
+    val dictation by viewModel.dictationText.collectAsState()
     var inputText by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(dictation) {
+        if (dictation.isNotEmpty()) inputText = dictation
+    }
 
     pendingConfirmation?.let { pending ->
         AlertDialog(

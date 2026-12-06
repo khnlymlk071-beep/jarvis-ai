@@ -57,6 +57,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
 
+    private val _dictationText = MutableStateFlow("")
+    val dictationText: StateFlow<String> = _dictationText.asStateFlow()
+
     private val _handsFreeMode = MutableStateFlow(false)
     val handsFreeMode: StateFlow<Boolean> = _handsFreeMode.asStateFlow()
 
@@ -254,15 +257,20 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 override fun onEndOfSpeech() {}
                 override fun onPartialResults(partialResults: Bundle?) {
                     val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                    if (partial.isNotEmpty() && tryLocalInstantAction(partial) != null) {
-                        _isListening.value = false
-                        sr.destroy()
-                        sendMessage(partial)
+                    if (partial.isNotEmpty()) {
+                        _dictationText.value = partial
+                        if (tryLocalInstantAction(partial) != null) {
+                            _isListening.value = false
+                            _dictationText.value = ""
+                            sr.destroy()
+                            sendMessage(partial)
+                        }
                     }
                 }
                 override fun onResults(results: Bundle?) {
                     _isListening.value = false
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                    _dictationText.value = ""
                     sr.destroy()
                     if (spoken.isNotEmpty()) {
                         sendMessage(spoken)
@@ -534,6 +542,88 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 return "פותח מסך מפוצל: ${foundApps[0]} ו-${foundApps[1]}, אדוני."
             }
         }
+        // 1. Fast Opener + Typer for Google Chat / Notifications ("שלח ל<שם> <הודעה>")
+        val qNoReturn = Regex("\s*(?:ואז\s+)?(?:חזור|תחזור)\s+(?:ל|אל\s+)?.+$").replace(q, "").trim()
+        val cleanMsgInput = qNoReturn.removePrefix(prefs.assistantName.lowercase()).removePrefix("ג'ארוויס").removePrefix("גרוויס").trim()
+        if ((cleanMsgInput.startsWith("שלח ל") || cleanMsgInput.startsWith("תשלח ל")) && !cleanMsgInput.contains("sms") && !cleanMsgInput.contains("סמס") && !cleanMsgInput.contains("מייל")) {
+            val rest = cleanMsgInput.removePrefix("שלח ל").removePrefix("תשלח ל").trim()
+            val words = rest.split(Regex("\s+")).filter { it.isNotBlank() }
+            if (words.size >= 2) {
+                val targetName = if (words.size >= 3) "${words[0]} ${words[1]}" else words[0]
+                val msgBody = if (words.size >= 3) words.drop(2).joinToString(" ") else words.drop(1).joinToString(" ")
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val notifRes = com.aiassistant.device.service.AssistantNotificationListenerService.replyToNotification(
+                        getApplication(), targetName, msgBody
+                    )
+                    if (!notifRes.has("error")) return@launch
+                    val altRes = if (words.size >= 3) {
+                        com.aiassistant.device.service.AssistantNotificationListenerService.replyToNotification(
+                            getApplication(), words[0], words.drop(1).joinToString(" ")
+                        )
+                    } else null
+                    if (altRes != null && !altRes.has("error")) return@launch
+
+                    // Opener + Typer on Google Chat
+                    toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", "Chat"))
+                    kotlinx.coroutines.delay(700)
+                    val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+                    if (acc != null) {
+                        val clickRes = acc.clickNodeByText(targetName)
+                        val finalBody = if (clickRes.has("error") && words.size >= 3) {
+                            acc.clickNodeByText(words[0])
+                            words.drop(1).joinToString(" ")
+                        } else msgBody
+                        kotlinx.coroutines.delay(450)
+                        acc.typeIntoFocusedOrEditable(finalBody)
+                        kotlinx.coroutines.delay(200)
+                        val sent = acc.clickNodeByText("שלח")
+                        if (sent.has("error")) acc.clickNodeByText("Send")
+                    }
+                    val retMatch = Regex("(?:ואז|ו)?(?:חזור|תחזור)\s+(?:ל|אל\s+)?(.+)$").find(q)
+                    if (retMatch != null) {
+                        val rawRet = retMatch.groupValues[1].trim()
+                        val retApp = appAliases.entries.firstOrNull { rawRet.contains(it.key) }?.value ?: rawRet
+                        kotlinx.coroutines.delay(350)
+                        toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", retApp))
+                    }
+                }
+                return "שולח ל$targetName, אדוני."
+            }
+        }
+
+        // 2. Fast Opener + Typer ("פתח <אפליקציה> וחפש/ותקליד <טקסט>")
+        if (q.startsWith("פתח ") || q.startsWith("תפתח ") || q.startsWith("הפעל ") || q.startsWith("open ")) {
+            val querySplit = Regex("(?:וחפש|תחפש|חפש|ותקליד|תקליד|הקלד)\s+(.+)$").find(qNoReturn)
+            if (querySplit != null) {
+                val searchQuery = querySplit.groupValues[1].trim()
+                val appPart = qNoReturn.substring(0, querySplit.range.first)
+                val rawApp = appPart.removePrefix("פתח ").removePrefix("תפתח ").removePrefix("הפעל ").removePrefix("open ").removePrefix("את ").trim()
+                val mappedApp = appAliases.entries.firstOrNull { appPart.contains(it.key) }?.value ?: rawApp
+                if (mappedApp.isNotBlank() && searchQuery.isNotBlank()) {
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val enc = java.net.URLEncoder.encode(searchQuery, "UTF-8")
+                        when (mappedApp) {
+                            "YouTube" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
+                            "Maps" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "geo:0,0?q=$enc"))
+                            "Google Play" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "market://search?q=$enc"))
+                            else -> {
+                                toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mappedApp))
+                                kotlinx.coroutines.delay(700)
+                                val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+                                if (acc != null) {
+                                    val sBtn = acc.clickNodeByText("חיפוש")
+                                    if (sBtn.has("error")) acc.clickNodeByText("Search")
+                                    kotlinx.coroutines.delay(350)
+                                    acc.typeIntoFocusedOrEditable(searchQuery)
+                                }
+                            }
+                        }
+                    }
+                    return "פותח את $mappedApp ומקליד $searchQuery, אדוני."
+                }
+            }
+        }
+
         if (q.startsWith("פתח ") || q.startsWith("תפתח ") || q.startsWith("הפעל ") || q.startsWith("open ")) {
             val rawTarget = q.removePrefix("פתח ").removePrefix("תפתח ").removePrefix("הפעל ").removePrefix("open ").removePrefix("את ").trim()
             val mapped = appAliases.entries.firstOrNull { rawTarget.contains(it.key) }?.value ?: rawTarget
