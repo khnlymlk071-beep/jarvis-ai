@@ -258,11 +258,11 @@ class GeminiLiveClient(
                         val name = c.optString("name")
                         val args = c.optJSONObject("args") ?: JSONObject()
                         val res = toolRegistry.executeTool(name, args)
-                        onToolLog(name, args.toString(), res.outputJson.toString(), res.isError)
+                        onToolLog(name, args.toString(), res.json.toString(), res.json.has("error"))
                         responses.put(JSONObject().apply {
                             if (id.isNotEmpty()) put("id", id)
                             put("name", name)
-                            put("response", res.outputJson)
+                            put("response", res.json)
                         })
                     }
                     val respMsg = JSONObject().apply {
