@@ -25,6 +25,7 @@ class AssistantAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        lastUserActivityMs = System.currentTimeMillis()
         val pkg = event?.packageName?.toString() ?: return
         if (pkg.isNotBlank() &&
             pkg != "com.aiassistant.device" &&
@@ -35,6 +36,61 @@ class AssistantAccessibilityService : AccessibilityService() {
         ) {
             lastForegroundPackage = pkg
         }
+        // Lightweight 0ms Auto-Ad-Skipper across all apps (throttled every 600ms)
+        val now = System.currentTimeMillis()
+        if (pkg != "com.aiassistant.device" && pkg != "com.android.settings" && now - lastAdCheckMs >= 600L) {
+            lastAdCheckMs = now
+            trySkipAd(pkg)
+        }
+    }
+
+    private fun trySkipAd(pkg: String) {
+        try {
+            val root = rootInActiveWindow ?: return
+            val alwaysSkip = listOf("דלג על המודעה", "דלג על מודעה", "Skip Ad", "Skip Ads", "סגור מודעה", "Close ad")
+            for (lbl in alwaysSkip) {
+                val node = findNodeByText(root, lbl, skipEditable = true)
+                if (node != null) {
+                    clickOrTapNode(node)
+                    return
+                }
+            }
+            val isVideoApp = pkg == "com.google.android.youtube" || pkg == "com.zhiliaoapp.musically"
+            val hasAdContext = isVideoApp || findNodeByText(root, "מודעה", true) != null || findNodeByText(root, "Sponsored", true) != null || findNodeByText(root, "ממומן", true) != null
+            if (hasAdContext) {
+                val shortSkip = listOf("דלג", "Skip")
+                for (lbl in shortSkip) {
+                    val node = findExactNodeByText(root, lbl)
+                    if (node != null) {
+                        clickOrTapNode(node)
+                        return
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun findExactNodeByText(node: AccessibilityNodeInfo, exact: String): AccessibilityNodeInfo? {
+        if (!node.isEditable) {
+            val t = node.text?.toString()?.trim().orEmpty()
+            val d = node.contentDescription?.toString()?.trim().orEmpty()
+            if (t.equals(exact, ignoreCase = true) || d.equals(exact, ignoreCase = true)) return node
+        }
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { c -> findExactNodeByText(c, exact)?.let { return it } }
+        }
+        return null
+    }
+
+    private fun clickOrTapNode(target: AccessibilityNodeInfo) {
+        var clickable: AccessibilityNodeInfo? = target
+        while (clickable != null && !clickable.isClickable) {
+            clickable = clickable.parent
+        }
+        if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+        val rect = Rect()
+        target.getBoundsInScreen(rect)
+        tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
     }
 
     override fun onInterrupt() {}
@@ -78,9 +134,19 @@ class AssistantAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun getActivePackage(): String = rootInActiveWindow?.packageName?.toString().orEmpty()
+
     fun hasEditableField(): Boolean {
         val root = rootInActiveWindow ?: return false
         return findFirstEditable(root) != null
+    }
+
+    fun hasBottomMessageBox(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val bottom = findLastEditable(root) ?: return false
+        val rect = Rect()
+        bottom.getBoundsInScreen(rect)
+        return rect.centerY() > resources.displayMetrics.heightPixels * 0.42f
     }
 
     fun tapNodeByText(query: String): JSONObject {
@@ -154,14 +220,19 @@ class AssistantAccessibilityService : AccessibilityService() {
     }
 
     fun getScreenWidth(): Float = resources.displayMetrics.widthPixels.toFloat()
+    fun getScreenHeight(): Float = resources.displayMetrics.heightPixels.toFloat()
 
-    fun typeIntoFocusedOrEditable(text: String, submitSearch: Boolean = false): JSONObject {
+    fun typeIntoFocusedOrEditable(text: String, submitSearch: Boolean = false, bottomOnly: Boolean = false): JSONObject {
         val root = rootInActiveWindow
             ?: return JSONObject().put("error", "No active window.")
-        val editable = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            ?: findLastEditable(root)
-            ?: findFirstEditable(root)
-            ?: return JSONObject().put("error", "No editable input field found on screen.")
+        val bottomEdit = findLastEditable(root)
+        val editable = if (bottomOnly && bottomEdit != null) {
+            val r = Rect()
+            bottomEdit.getBoundsInScreen(r)
+            if (r.centerY() > resources.displayMetrics.heightPixels * 0.42f) bottomEdit else null
+        } else {
+            root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: bottomEdit ?: findFirstEditable(root)
+        } ?: return JSONObject().put("error", "No editable input field found on screen.")
 
         editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -267,6 +338,10 @@ class AssistantAccessibilityService : AccessibilityService() {
         @Volatile
         var lastForegroundPackage: String? = null
             private set
+        @Volatile
+        var lastUserActivityMs: Long = System.currentTimeMillis()
+        @Volatile
+        private var lastAdCheckMs: Long = 0L
         val nodeCoordsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Float, Float>>()
     }
 }

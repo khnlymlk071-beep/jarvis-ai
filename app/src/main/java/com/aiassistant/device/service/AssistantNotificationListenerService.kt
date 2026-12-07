@@ -183,6 +183,11 @@ class AssistantNotificationListenerService : NotificationListenerService() {
         val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
         val userOnDevice = pm.isInteractive && !km.isKeyguardLocked
+        if (userOnDevice) {
+            AssistantAccessibilityService.lastUserActivityMs = System.currentTimeMillis()
+        }
+        val minutesAway = (System.currentTimeMillis() - AssistantAccessibilityService.lastUserActivityMs) / 60_000L
+        val trulyAway10Min = !userOnDevice && minutesAway >= 10L
         val memMgr = MemoryManager(context)
         val memory = memMgr.getAllFactsFormatted()
         val chatHistory = memMgr.getChatHistoryFormatted(item.title, 25)
@@ -190,14 +195,14 @@ class AssistantNotificationListenerService : NotificationListenerService() {
         val nowTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 
         val prompt =
-            "You are ${prefs.assistantName}, the user's personal AI & Chat Specialist. Current time: $nowTime. User active on phone: $userOnDevice. Active bot conversation with this friend: $inActiveBotThread.\n" +
+            "You are ${prefs.assistantName}, the user's personal AI & Chat Specialist. Current time: $nowTime. User on device now: $userOnDevice. Minutes since last phone activity: $minutesAway. Away >= 10 min: $trulyAway10Min. Active bot thread: $inActiveBotThread.\n" +
             "Sender: ${item.title}\nLatest Message: ${item.text}\n" +
             "$chatHistory\n$memory\n" +
             "RULES:\n" +
-            "1. CONTEXT & STYLE MATCHING: Read the full conversation history with ${item.title}. Match their exact vibe, slang, humor, and language naturally, and remember previous topics and inside context.\n" +
-            "2. FRIEND CHAT MODE (ENGAGE FREELY): If ${item.title} is talking to you (${prefs.assistantName}/Jarvis/הבוט), asking you a question, opening a chat with you, OR replying in an active bot thread ($inActiveBotThread == true), chat back naturally, warmly, and entertainingly as ${prefs.assistantName}! You can hold a real back-and-forth conversation (never leak passwords/financials).\n" +
-            "3. WHEN USER IS ON DEVICE ($userOnDevice == true && $inActiveBotThread == false): Unless they are addressing you, auto-reply ONLY to quick factual status questions ('איפה אתה?', 'מה המייל שלך?', 'מתי תגיע?'). Otherwise reply: SKIP.\n" +
-            "4. WHEN USER IS AWAY ($userOnDevice == false): Answer from memory/chat history if you know it, or politely say the user is away and will reply soon.\n" +
+            "1. FRIEND CHAT MODE (ALWAYS REPLY IN ANY STATE): If ${item.title} is talking to you (${prefs.assistantName}/Jarvis/בוט/הבוט, e.g. 'מה נשמע בוט', 'תוכל לעזור לי', asking you anything) OR replying in an active bot thread ($inActiveBotThread == true), ALWAYS reply warmly, naturally, and helpfully in their style (never leak passwords/financials).\n" +
+            "2. TECHNICAL / FACTUAL QUESTIONS (ALWAYS REPLY EVEN IF USER IS ON DEVICE): If they ask a technical or factual question you know from memory/context (email, location, address, schedule, availability, phone number, etc.), ALWAYS answer concisely and accurately!\n" +
+            "3. 'UNAVAILABLE' ONLY AFTER 10+ MINUTES AWAY: NEVER say the user is unavailable unless $trulyAway10Min == true (at least 10 full minutes with no phone activity). If $trulyAway10Min == false and rules 1 & 2 don't apply, output strictly: SKIP.\n" +
+            "4. IF $trulyAway10Min == true and rules 1 & 2 don't apply: Politely say the user is currently away and will reply soon.\n" +
             "Output ONLY the exact reply text to send, or SKIP."
 
         val contents = JSONArray().put(

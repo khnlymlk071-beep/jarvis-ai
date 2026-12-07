@@ -179,7 +179,8 @@ class VoiceManager(context: Context) {
     }
 
     private fun fetchGeminiTtsAudio(text: String, apiKey: String, voiceName: String): File? {
-        val vName = voiceName.ifBlank { "Enceladus" }
+        val vName = "Enceladus"
+        val activeKey = apiKey.split(",", "\n", ";").map { it.trim() }.firstOrNull { it.isNotBlank() } ?: apiKey.trim()
         val cacheDir = File(appContext.cacheDir, "tts_cache").apply { if (!exists()) mkdirs() }
         val cachedFile = File(cacheDir, "tts_${vName}_${text.trim().hashCode()}.wav")
         if (cachedFile.exists() && cachedFile.length() > 256) {
@@ -244,7 +245,7 @@ class VoiceManager(context: Context) {
                     })
                 }
                 val req = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/$gcModel:generateContent?key=$apiKey")
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$gcModel:generateContent?key=$activeKey")
                     .post(gcBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
