@@ -254,6 +254,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         ).also { it.start() }
     }
 
+    private fun preWarmRecognizer() {
+        try {
+            val app = getApplication<Application>()
+            if (preWarmedRecognizer == null && SpeechRecognizer.isRecognitionAvailable(app)) {
+                preWarmedRecognizer = SpeechRecognizer.createSpeechRecognizer(app)
+            }
+        } catch (_: Throwable) {}
+    }
+
     fun startVoiceInputOnce() {
         if (_isRunning.value || _isListening.value) return
         val app = getApplication<Application>()
