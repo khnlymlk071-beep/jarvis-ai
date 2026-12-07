@@ -35,6 +35,8 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
     var assistantName by remember { mutableStateOf(viewModel.prefs.assistantName) }
     var apiKey by remember { mutableStateOf(viewModel.prefs.apiKey) }
     var oauthToken by remember { mutableStateOf(viewModel.prefs.googleOAuthToken) }
+    var chatWebhooks by remember { mutableStateOf(viewModel.prefs.chatWebhooks) }
+    var targetLinkSite by remember { mutableStateOf(viewModel.prefs.targetLinkSite) }
     var modelName by remember { mutableStateOf(viewModel.prefs.modelName) }
     var seniorModel by remember { mutableStateOf(viewModel.prefs.seniorAdvisorModel) }
     var liveModelName by remember { mutableStateOf(viewModel.prefs.liveModelName) }
@@ -90,6 +92,23 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
                 onValueChange = { oauthToken = it },
                 label = { Text("Google OAuth Token (לחיבור Gmail / Drive / Tasks / Contacts)") },
                 visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = chatWebhooks,
+                onValueChange = { chatWebhooks = it },
+                label = { Text("צ'אט שקט ברקע (שם=Webhook URL, שורה לכל חבר)") },
+                placeholder = { Text("רז חדד=https://chat.googleapis.com/v1/spaces/...") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = targetLinkSite,
+                onValueChange = { targetLinkSite = it },
+                label = { Text("שם אתר/חיפוש בגוגל להדבקת קישור מיוטיוב") },
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -282,6 +301,8 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
                     viewModel.prefs.assistantName = assistantName
                     viewModel.prefs.apiKey = apiKey
                     viewModel.prefs.googleOAuthToken = oauthToken
+                    viewModel.prefs.chatWebhooks = chatWebhooks
+                    viewModel.prefs.targetLinkSite = targetLinkSite
                     viewModel.prefs.modelName = modelName
                     viewModel.prefs.seniorAdvisorModel = seniorModel
                     viewModel.prefs.liveModelName = liveModelName

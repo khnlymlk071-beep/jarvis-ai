@@ -94,12 +94,15 @@ class GeminiAgentEngine(
         })
 
         val toolDeclarations = if (maxSteps <= 6) toolRegistry.getCompactToolDeclarations() else toolRegistry.getFunctionDeclarations()
+        val msgRule = "MESSAGING RULE: 'שלח ל...' / 'send to...' ALWAYS means Google Chat (launch_app 'Chat', NEVER WhatsApp or SMS unless explicitly named). 'Sending' means FULL execution: open Chat -> open/search contact -> type message -> click Send (NEVER stop after just opening!)."
         val enrichedPrompt = if (maxSteps <= 6) {
-            "You are ${prefs.assistantName}, fast AI butler. Execute concisely via tools and reply in 1 crisp sentence. If audio is noise, reply [SILENT].\n" + systemPrompt.lines().firstOrNull().orEmpty()
+            "You are ${prefs.assistantName}, fast AI butler. $msgRule Execute concisely via tools and reply in 1 crisp sentence. If audio is noise, reply [SILENT].\n" + systemPrompt.lines().firstOrNull().orEmpty()
         } else {
-            "VISION SELF-CORRECTION: After UI clicks/typing, verify with screen_get_ui_tree or screen_take_screenshot. If a popup or ad blocks you, dismiss it automatically and retry!\nYour name is ${prefs.assistantName}. SILENCE ON NOISE: If audio is only background room noise, breathing, or unclear fragments not directed at you, reply strictly [SILENT]. Only say 'כן אדוני?' / 'לשירותך, בוס.' when the user clearly calls your name.\n" + systemPrompt + memoryManager.getAllFactsFormatted()
+            "VISION SELF-CORRECTION: After UI clicks/typing, verify with screen_get_ui_tree or screen_take_screenshot. If a popup or ad blocks you, dismiss it automatically and retry!\n$msgRule\nYour name is ${prefs.assistantName}. SILENCE ON NOISE: If audio is only background room noise, breathing, or unclear fragments not directed at you, reply strictly [SILENT]. Only say 'כן אדוני?' / 'לשירותך, בוס.' when the user clearly calls your name.\n" + systemPrompt + memoryManager.getAllFactsFormatted()
         }
 
+        val userTextForPlaybook = userParts.optJSONObject(0)?.optString("text", "").orEmpty()
+        val learnedSteps = mutableListOf<Pair<String, JSONObject>>()
         for (step in 1..maxSteps) {
             val responseResult = apiClient.generateContent(
                 apiKey = apiKey,
@@ -114,6 +117,9 @@ class GeminiAgentEngine(
             conversationHistory.put(response.rawModelContent)
 
             if (response.functionCalls.isEmpty()) {
+                if (learnedSteps.size in 1..6 && userTextForPlaybook.isNotBlank()) {
+                    memoryManager.savePlaybook(userTextForPlaybook, learnedSteps)
+                }
                 return Result.success(response.text ?: "בוצע.")
             }
 
@@ -153,6 +159,9 @@ class GeminiAgentEngine(
 
             for ((call, execResult) in results) {
                 val isError = execResult.json.has("error")
+                if (!isError && call.name !in setOf("ask_senior_advisor", "run_parallel_agents", "run_expert_debate", "dispatch_background_task")) {
+                    learnedSteps.add(call.name to call.args)
+                }
                 onToolLog(call.name, call.args.toString(), execResult.json.toString(), isError)
 
                 responseParts.put(JSONObject().apply {

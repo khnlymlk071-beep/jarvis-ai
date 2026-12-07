@@ -25,7 +25,7 @@ class GeminiApiClient {
     private val keyCursor = java.util.concurrent.atomic.AtomicInteger(0)
     private val client = OkHttpClient.Builder()
         .connectionPool(okhttp3.ConnectionPool(5, 5, TimeUnit.MINUTES))
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()

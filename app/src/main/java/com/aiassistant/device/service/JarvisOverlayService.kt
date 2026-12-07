@@ -148,6 +148,7 @@ class DailyCouncilReceiver : BroadcastReceiver() {
                     val summary = resp.text?.trim().orEmpty()
                     if (summary.isNotBlank()) {
                         memory.saveFact("daily_council_improvements", summary.take(1500))
+                        showCouncilNotification(context, summary)
                         VoiceManager(context).speak("ישיבת הסוכנים היומית של שעה עשר הסתיימה, אדוני. הטמעתי שיפורים לביצועים של מחר.")
                     }
                 }
@@ -155,6 +156,29 @@ class DailyCouncilReceiver : BroadcastReceiver() {
                 pendingResult.finish()
             }
         }
+    }
+
+    private fun showCouncilNotification(context: Context, summary: String) {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            val channelId = "jarvis_council"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val ch = android.app.NotificationChannel(
+                    channelId,
+                    "סיכומי ישיבת צוות יומית",
+                    android.app.NotificationManager.IMPORTANCE_DEFAULT
+                )
+                nm.createNotificationChannel(ch)
+            }
+            val notif = android.app.Notification.Builder(context, channelId)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("סיכום ישיבת צוות 22:00")
+                .setContentText(summary.lines().firstOrNull() ?: summary)
+                .setStyle(android.app.Notification.BigTextStyle().bigText(summary))
+                .setAutoCancel(true)
+                .build()
+            nm.notify(2201, notif)
+        } catch (_: Throwable) {}
     }
 
     companion object {

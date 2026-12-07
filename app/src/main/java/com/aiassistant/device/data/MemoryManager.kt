@@ -27,6 +27,30 @@ class MemoryManager(context: Context) {
         if (idx <= 0) return null
         return raw.substring(0, idx) to raw.substring(idx + 2)
     }
+
+    fun savePlaybook(triggerPhrase: String, steps: List<Pair<String, JSONObject>>) {
+        val clean = triggerPhrase.trim().lowercase()
+        if (clean.length < 3 || steps.isEmpty()) return
+        val arr = org.json.JSONArray()
+        for ((tool, args) in steps) {
+            arr.put(JSONObject().put("tool", tool).put("args", args))
+        }
+        val key = "pb_" + clean.hashCode()
+        telemetryPrefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    fun findPlaybook(triggerPhrase: String): org.json.JSONArray? {
+        val clean = triggerPhrase.trim().lowercase()
+        if (clean.length < 3) return null
+        val key = "pb_" + clean.hashCode()
+        val raw = telemetryPrefs.getString(key, null) ?: return null
+        return try {
+            val arr = org.json.JSONArray(raw)
+            if (arr.length() > 0) arr else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
     private val prefs = context.getSharedPreferences("jarvis_memory_store", Context.MODE_PRIVATE)
 
     fun saveFact(key: String, fact: String): JSONObject {
@@ -48,6 +72,57 @@ class MemoryManager(context: Context) {
             appendLine("\n--- J.A.R.V.I.S. LONG-TERM MEMORY ABOUT USER ---")
             all.entries.sortedBy { it.key }.forEach { (k, v) ->
                 appendLine("- $k: $v")
+            }
+        }
+    }
+
+    private val chatHistoryPrefs = context.getSharedPreferences("jarvis_chat_history", Context.MODE_PRIVATE)
+
+    fun appendChatMessage(contact: String, senderLabel: String, message: String, isBot: Boolean = false) {
+        val key = "chat_" + contact.trim().lowercase().replace(" ", "_")
+        val raw = chatHistoryPrefs.getString(key, "[]") ?: "[]"
+        val arr = try { org.json.JSONArray(raw) } catch (_: Throwable) { org.json.JSONArray() }
+        val nowStr = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+        arr.put(JSONObject().apply {
+            put("time", nowStr)
+            put("ts", System.currentTimeMillis())
+            put("sender", senderLabel)
+            put("text", message.take(500))
+            put("isBot", isBot)
+        })
+        val trimmed = org.json.JSONArray()
+        val start = kotlin.math.max(0, arr.length() - 30)
+        for (i in start until arr.length()) {
+            trimmed.put(arr.getJSONObject(i))
+        }
+        chatHistoryPrefs.edit().putString(key, trimmed.toString()).apply()
+    }
+
+    fun isRecentBotThread(contact: String, windowMs: Long = 600_000L): Boolean {
+        val key = "chat_" + contact.trim().lowercase().replace(" ", "_")
+        val raw = chatHistoryPrefs.getString(key, "[]") ?: "[]"
+        val arr = try { org.json.JSONArray(raw) } catch (_: Throwable) { return false }
+        val now = System.currentTimeMillis()
+        for (i in arr.length() - 1 downTo kotlin.math.max(0, arr.length() - 3)) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optBoolean("isBot", false) && (now - obj.optLong("ts", 0L)) <= windowMs) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun getChatHistoryFormatted(contact: String, limit: Int = 25): String {
+        val key = "chat_" + contact.trim().lowercase().replace(" ", "_")
+        val raw = chatHistoryPrefs.getString(key, "[]") ?: "[]"
+        val arr = try { org.json.JSONArray(raw) } catch (_: Throwable) { return "" }
+        if (arr.length() == 0) return ""
+        return buildString {
+            appendLine("\n--- CONVERSATION HISTORY WITH $contact ---")
+            val start = kotlin.math.max(0, arr.length() - limit)
+            for (i in start until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                appendLine("[${o.optString("time")}] ${o.optString("sender")}: ${o.optString("text")}")
             }
         }
     }

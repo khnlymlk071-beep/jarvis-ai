@@ -24,7 +24,18 @@ class AssistantAccessibilityService : AccessibilityService() {
         instance = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val pkg = event?.packageName?.toString() ?: return
+        if (pkg.isNotBlank() &&
+            pkg != "com.aiassistant.device" &&
+            pkg != "com.android.systemui" &&
+            pkg != "com.google.android.apps.dynamite" &&
+            !pkg.contains("launcher", ignoreCase = true) &&
+            !pkg.contains("inputmethod", ignoreCase = true)
+        ) {
+            lastForegroundPackage = pkg
+        }
+    }
 
     override fun onInterrupt() {}
 
@@ -77,8 +88,6 @@ class AssistantAccessibilityService : AccessibilityService() {
             ?: return JSONObject().put("error", "No active window.")
         val target = findNodeByText(root, query, skipEditable = true)
             ?: return JSONObject().put("error", "No UI element found matching '$query'.")
-        val rect = Rect()
-        target.getBoundsInScreen(rect)
         return tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
     }
 
@@ -91,6 +100,12 @@ class AssistantAccessibilityService : AccessibilityService() {
         var clickable: AccessibilityNodeInfo? = target
         while (clickable != null && !clickable.isClickable) {
             clickable = clickable.parent
+        }
+        val rect = Rect()
+        target.getBoundsInScreen(rect)
+        val pkg = root.packageName?.toString().orEmpty()
+        if (pkg.isNotBlank()) {
+            nodeCoordsCache["$pkg::${query.lowercase()}"] = rect.centerX().toFloat() to rect.centerY().toFloat()
         }
         if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             return JSONObject().put("status", "clicked").put("text", query)
@@ -138,18 +153,51 @@ class AssistantAccessibilityService : AccessibilityService() {
         return JSONObject().put("status", if (dispatched) "swiped" else "failed")
     }
 
-    fun typeIntoFocusedOrEditable(text: String): JSONObject {
+    fun getScreenWidth(): Float = resources.displayMetrics.widthPixels.toFloat()
+
+    fun typeIntoFocusedOrEditable(text: String, submitSearch: Boolean = false): JSONObject {
         val root = rootInActiveWindow
             ?: return JSONObject().put("error", "No active window.")
         val editable = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: findLastEditable(root)
             ?: findFirstEditable(root)
             ?: return JSONObject().put("error", "No editable input field found on screen.")
 
+        editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         val ok = editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (ok && submitSearch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            editable.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
         return JSONObject().put("status", if (ok) "typed" else "failed").put("text", text)
+    }
+
+    fun pasteClipboardIntoFocusedOrEditable(): JSONObject {
+        val root = rootInActiveWindow
+            ?: return JSONObject().put("error", "No active window.")
+        val editable = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: findLastEditable(root)
+            ?: findFirstEditable(root)
+            ?: return JSONObject().put("error", "No editable input field found on screen.")
+
+        editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val ok = editable.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        return JSONObject().put("status", if (ok) "pasted" else "failed")
+    }
+
+    private fun findLastEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var found: AccessibilityNodeInfo? = null
+        if (node.isEditable) found = node
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { child ->
+                findLastEditable(child)?.let { found = it }
+            }
+        }
+        return found
     }
 
     private fun findFirstEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -216,5 +264,9 @@ class AssistantAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var instance: AssistantAccessibilityService? = null
+        @Volatile
+        var lastForegroundPackage: String? = null
+            private set
+        val nodeCoordsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Float, Float>>()
     }
 }

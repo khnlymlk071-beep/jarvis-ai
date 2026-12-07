@@ -62,6 +62,26 @@ class PreferencesManager(context: Context) {
         get() = prefs.getString("gemini_api_key", "") ?: ""
         set(value) = prefs.edit().putString("gemini_api_key", value.trim()).apply()
 
+    var chatWebhooks: String
+        get() = prefs.getString("chat_webhooks", "") ?: ""
+        set(value) = prefs.edit().putString("chat_webhooks", value.trim()).apply()
+
+    var targetLinkSite: String
+        get() = prefs.getString("target_link_site", "לולאות") ?: "לולאות"
+        set(value) = prefs.edit().putString("target_link_site", value.trim()).apply()
+
+    fun findWebhookForContact(name: String): String? {
+        val target = name.trim().lowercase()
+        if (target.isBlank() || chatWebhooks.isBlank()) return null
+        return chatWebhooks.lines()
+            .mapNotNull { line ->
+                val idx = line.indexOf('=')
+                if (idx <= 0) null else line.substring(0, idx).trim().lowercase() to line.substring(idx + 1).trim()
+            }
+            .firstOrNull { (k, url) -> url.startsWith("http") && (k == target || target.contains(k) || k.contains(target)) }
+            ?.second
+    }
+
     fun getApiKeyPool(): List<String> =
         apiKey.split(",", "\n", ";").map { it.trim() }.filter { it.isNotBlank() }.distinct()
 
