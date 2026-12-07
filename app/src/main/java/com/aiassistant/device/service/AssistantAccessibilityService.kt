@@ -88,6 +88,8 @@ class AssistantAccessibilityService : AccessibilityService() {
             ?: return JSONObject().put("error", "No active window.")
         val target = findNodeByText(root, query, skipEditable = true)
             ?: return JSONObject().put("error", "No UI element found matching '$query'.")
+        val rect = Rect()
+        target.getBoundsInScreen(rect)
         return tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
     }
 
