@@ -25,7 +25,7 @@ class WatchdogAgent(private val context: Context) {
                     val prefs = PreferencesManager(context)
                     val mem = MemoryManager(context)
                     if (AssistantAccessibilityService.instance == null) {
-                        mem.logToolTelemetry("watchdog_accessibility_down", false, "Accessibility disconnected")
+                        mem.logAgentEvent("Watchdog", "Accessibility disconnected")
                     }
                     // Auto-recover if a task flag got stuck > 45s
                     runningTicks++
