@@ -129,11 +129,7 @@ class AssistantNotificationListenerService : NotificationListenerService() {
                         .trim()
                         .take(5000)
                     if (cleanText.isNotBlank()) {
-                        val prompt = "סכם בעברית בקצרה (3-4 נקודות) את התוכן של הקישור הבא שנשלח מ-$sender:
-URL: $url
-
-תוכן:
-$cleanText"
+                        val prompt = "סכם בעברית בקצרה (3-4 נקודות) את התוכן של הקישור הבא שנשלח מ-$sender:\nURL: $url\n\nתוכן:\n$cleanText"
                         val contents = JSONArray().put(
                             JSONObject().put("role", "user")
                                 .put("parts", JSONArray().put(JSONObject().put("text", prompt)))

@@ -955,9 +955,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     val releases = bridge.syncAndCheck(forceCheck = true)
                     val artistsCount = bridge.getSavedArtists().size
                     val msg = if (releases.isNotEmpty()) {
-                        "נמצאו שירים חדשים ביוטיוב:
-" + releases.joinToString("
-")
+                        "נמצאו שירים חדשים ביוטיוב:\n" + releases.joinToString("\n")
                     } else {
                         "סרקתי $artistsCount זמרים מנגן המוזיקה מול יוטיוב — כרגע אין שירים חדשים יותר מהאחרונים, אעדכן אותך ברגע שייצא שיר חדש."
                     }

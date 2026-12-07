@@ -110,8 +110,6 @@ class AssistantAccessibilityService : AccessibilityService() {
         if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             return JSONObject().put("status", "clicked").put("text", query)
         }
-        val rect = Rect()
-        target.getBoundsInScreen(rect)
         return tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
     }
 
