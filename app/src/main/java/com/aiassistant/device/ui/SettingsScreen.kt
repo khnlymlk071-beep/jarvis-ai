@@ -183,7 +183,7 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
             OutlinedTextField(
                 value = seniorModel,
                 onValueChange = { seniorModel = it },
-                label = { Text("מודל יועץ בכיר להתייעצות (למשל gemini-2.5-pro)") },
+                label = { Text("מודל יועץ בכיר להתייעצות (למשל gemini-3.8-flash)") },
                 modifier = Modifier.fillMaxWidth()
             )
 

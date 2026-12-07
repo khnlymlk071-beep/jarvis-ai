@@ -225,12 +225,12 @@ class ToolRegistry(
         ), listOf("question")))
         put(decl("dispatch_background_task", "ZERO-DELAY: Offload any multi-step, web research, or heavy task to a background Worker Agent so you can reply IMMEDIATELY in <1 second while the worker completes it in parallel.", mapOf(
             "goal" to prop("string", "Full task instructions for the background worker agent"),
-            "model" to prop("string", "Optional model, e.g. gemini-3.5-flash-lite or gemini-2.5-pro")
+            "model" to prop("string", "Optional model, e.g. gemini-3.5-flash-lite or gemini-3.8-flash")
         ), listOf("goal")))
-        put(decl("run_expert_debate", "DEBATE MODE: Run 2 parallel expert agents (Pro/Optimizer vs. Skeptic/Risk) and synthesize a balanced gemini-2.5-pro verdict for big decisions.", mapOf(
+        put(decl("run_expert_debate", "DEBATE MODE: Run 2 parallel expert agents (Pro/Optimizer vs. Skeptic/Risk) and synthesize a balanced gemini-3.8-flash verdict for big decisions.", mapOf(
             "topic" to prop("string", "The decision or complex question to debate")
         ), listOf("topic")))
-        put(decl("run_parallel_agents", "Spawn up to 4 independent AI sub-agents in parallel so each handles one task simultaneously (e.g. one checks web, one checks notifications, one plans with gemini-2.5-pro) for maximum speed.", mapOf(
+        put(decl("run_parallel_agents", "Spawn up to 4 independent AI sub-agents in parallel so each handles one task simultaneously (e.g. one checks web, one checks notifications, one plans with gemini-3.8-flash) for maximum speed.", mapOf(
             "tasks_json" to prop("string", "JSON array of tasks, e.g. [{'role':'web','goal':'...','model':'gemini-3.5-flash-lite'}]")
         ), listOf("tasks_json")))
         put(decl("open_play_store", "Open Google Play Store to a specific app package or search query to download an app.", mapOf(

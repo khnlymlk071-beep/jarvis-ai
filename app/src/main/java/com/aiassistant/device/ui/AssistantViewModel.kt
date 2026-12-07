@@ -1065,6 +1065,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 "איזה שיר לחפש, אדוני?"
             }
+            q.contains("תשמע אותי כל הזמן") || q.contains("שישמע אותי כל הזמן") || q.contains("האזנה רציפה") || q.contains("תדליק את הרמקול") -> {
+                setScreenOffBackgroundService(true)
+                "הפעלתי האזנה רציפה ברקע, אדוני."
+            }
             q.contains("תדליק לי שיר") || q.contains("תדליק שיר") || q.contains("הדלק שיר") || q.contains("שים לי שיר") || q.contains("שים שיר") || q.contains("תפעיל מוזיקה") || q.contains("תדליק מוזיקה") -> {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     val launcher = com.aiassistant.device.tools.AppLauncherTool(getApplication())

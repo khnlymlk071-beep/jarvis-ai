@@ -73,7 +73,7 @@ class GeminiApiClient {
             var success = false
             var code = 0
 
-            val freeModels = listOf(model, "gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-2.5-pro").distinct()
+            val freeModels = listOf(model, "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.6-flash").distinct().filter { it != "gemini-3.8-flash" }
             outer@ for (activeModel in freeModels) {
                 val modelUrlBase = "https://generativelanguage.googleapis.com/v1beta/models/$activeModel:generateContent?key="
                 for (attempt in 0 until keyPool.size) {
