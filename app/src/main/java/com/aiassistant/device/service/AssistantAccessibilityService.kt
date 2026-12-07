@@ -44,30 +44,58 @@ class AssistantAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun forceSkipAdNow() {
+        trySkipAd(getActivePackage())
+    }
+
     private fun trySkipAd(pkg: String) {
         try {
-            val root = rootInActiveWindow ?: return
-            val alwaysSkip = listOf("דלג על המודעה", "דלג על מודעה", "Skip Ad", "Skip Ads", "סגור מודעה", "Close ad")
-            for (lbl in alwaysSkip) {
-                val node = findNodeByText(root, lbl, skipEditable = true)
-                if (node != null) {
-                    clickOrTapNode(node)
-                    return
+            val roots = mutableListOf<AccessibilityNodeInfo>()
+            try {
+                windows?.forEach { w -> w.root?.let { roots.add(it) } }
+            } catch (_: Throwable) {}
+            rootInActiveWindow?.let { if (it !in roots) roots.add(it) }
+            if (roots.isEmpty()) return
+
+            val alwaysSkip = listOf("דלג על המודעה", "דלג על מודעות", "דלג על מודעה", "דילוג", "Skip Ad", "Skip Ads", "סגור מודעה", "Close ad")
+            val adIds = listOf("skip_ad", "ad_skip", "tt_video_ad_close", "interstitial_close", "ia_tv_close_button", "mbridge_iv_close")
+            for (root in roots) {
+                for (idPart in adIds) {
+                    val idNode = findNodeByViewId(root, idPart)
+                    if (idNode != null) {
+                        clickOrTapNode(idNode)
+                        return
+                    }
                 }
-            }
-            val isVideoApp = pkg == "com.google.android.youtube" || pkg == "com.zhiliaoapp.musically"
-            val hasAdContext = isVideoApp || findNodeByText(root, "מודעה", true) != null || findNodeByText(root, "Sponsored", true) != null || findNodeByText(root, "ממומן", true) != null
-            if (hasAdContext) {
-                val shortSkip = listOf("דלג", "Skip")
-                for (lbl in shortSkip) {
-                    val node = findExactNodeByText(root, lbl)
+                for (lbl in alwaysSkip) {
+                    val node = findNodeByText(root, lbl, skipEditable = true)
                     if (node != null) {
                         clickOrTapNode(node)
                         return
                     }
                 }
+                val isVideoApp = pkg == "com.google.android.youtube" || pkg == "com.zhiliaoapp.musically"
+                val hasAdContext = isVideoApp || findNodeByText(root, "מודעה", true) != null || findNodeByText(root, "Sponsored", true) != null || findNodeByText(root, "ממומן", true) != null
+                if (hasAdContext) {
+                    for (lbl in listOf("דלג", "Skip", "סגור", "Close")) {
+                        val node = findExactNodeByText(root, lbl)
+                        if (node != null) {
+                            clickOrTapNode(node)
+                            return
+                        }
+                    }
+                }
             }
         } catch (_: Throwable) {}
+    }
+
+    private fun findNodeByViewId(node: AccessibilityNodeInfo, idPart: String): AccessibilityNodeInfo? {
+        val vid = node.viewIdResourceName?.lowercase().orEmpty()
+        if (vid.contains(idPart)) return node
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { c -> findNodeByViewId(c, idPart)?.let { return it } }
+        }
+        return null
     }
 
     private fun findExactNodeByText(node: AccessibilityNodeInfo, exact: String): AccessibilityNodeInfo? {

@@ -88,6 +88,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
         } catch (_: Throwable) {}
         com.aiassistant.device.service.DailyCouncilReceiver.scheduleDailyAt2200(getApplication())
+        com.aiassistant.device.agent.WatchdogAgent(getApplication()).start {
+            // Reset stale listening/running lock if stuck
+        }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             com.aiassistant.device.tools.MusicYouTubeBridge(getApplication()).syncAndCheck(forceCheck = false)
         }
@@ -263,8 +266,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         } catch (_: Throwable) {}
     }
 
+    private var activeRecognizer: SpeechRecognizer? = null
+
     fun startVoiceInputOnce() {
-        if (_isRunning.value || _isListening.value) return
+        if (_isListening.value) {
+            try { activeRecognizer?.stopListening() } catch (_: Throwable) {}
+            return
+        }
+        if (_isRunning.value) return
         val app = getApplication<Application>()
         if (!SpeechRecognizer.isRecognitionAvailable(app)) {
             viewModelScope.launch { captureAndProcessOnce() }
@@ -273,13 +282,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         _isListening.value = true
         try {
             val sr = preWarmedRecognizer?.also { preWarmedRecognizer = null } ?: SpeechRecognizer.createSpeechRecognizer(app)
+            activeRecognizer = sr
             var lastPartial = ""
             var finalized = false
+            var hasSpoken = false
             var silenceJob: kotlinx.coroutines.Job? = null
+            var rmsSilenceJob: kotlinx.coroutines.Job? = null
             fun finalizeSpoken(text: String) {
                 if (finalized) return
                 finalized = true
                 silenceJob?.cancel()
+                rmsSilenceJob?.cancel()
+                activeRecognizer = null
                 _isListening.value = false
                 _dictationText.value = ""
                 try { sr.destroy() } catch (_: Throwable) {}
@@ -291,23 +305,43 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 400L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 350L)
             }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBeginningOfSpeech() { hasSpoken = true }
+                override fun onRmsChanged(rmsdB: Float) {
+                    if (rmsdB > 4.5f) {
+                        hasSpoken = true
+                        rmsSilenceJob?.cancel()
+                    } else if (hasSpoken && rmsdB < 1.8f && (rmsSilenceJob == null || rmsSilenceJob?.isActive != true)) {
+                        rmsSilenceJob = viewModelScope.launch {
+                            delay(650)
+                            if (!finalized && hasSpoken) {
+                                try { sr.stopListening() } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+                }
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
+                override fun onEndOfSpeech() {
+                    if (lastPartial.isNotBlank()) {
+                        viewModelScope.launch {
+                            delay(300)
+                            if (!finalized && lastPartial.isNotBlank()) finalizeSpoken(lastPartial)
+                        }
+                    }
+                }
                 override fun onPartialResults(partialResults: Bundle?) {
                     val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                     if (partial.isNotEmpty()) {
+                        hasSpoken = true
                         lastPartial = partial
                         _dictationText.value = partial
                         silenceJob?.cancel()
                         silenceJob = viewModelScope.launch {
-                            delay(650)
+                            delay(600)
                             if (!finalized && lastPartial.isNotBlank()) {
                                 try { sr.stopListening() } catch (_: Throwable) {}
                                 delay(180)
@@ -325,12 +359,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         finalizeSpoken(lastPartial)
                     } else {
                         silenceJob?.cancel()
+                        rmsSilenceJob?.cancel()
+                        activeRecognizer = null
                         _isListening.value = false
                         try { sr.destroy() } catch (_: Throwable) {}
                         preWarmRecognizer()
-                        if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                            viewModelScope.launch { captureAndProcessOnce() }
-                        }
                     }
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -338,7 +371,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             sr.startListening(intent)
         } catch (_: Throwable) {
             _isListening.value = false
-            viewModelScope.launch { captureAndProcessOnce() }
         }
     }
 
@@ -441,7 +473,17 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val fastReply = tryLocalInstantAction(trimmed)
         if (fastReply != null) {
             _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = fastReply)
-            if (prefs.autoSpeakResponses) voiceManager.speak(fastReply)
+            if (prefs.autoSpeakResponses) {
+                val instantVoiceAck = when {
+                    fastReply.startsWith("שולח") -> "שולח, אדוני."
+                    fastReply.startsWith("מחפש") -> "מחפש, אדוני."
+                    fastReply.startsWith("פותח את נגן") -> "מופעל, אדוני."
+                    fastReply.startsWith("פותח") -> "פותח, אדוני."
+                    fastReply in listOf("כן אדוני?", "לשירותך, בוס.") -> fastReply
+                    else -> "בוצע, אדוני."
+                }
+                voiceManager.speak(instantVoiceAck)
+            }
             return
         }
         val specialistHint = detectSpecialistAppContext(trimmed)
@@ -687,10 +729,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             }
                         }
                         if (clickedName == null) {
-                            val searchClicked = !acc.clickNodeByText("חיפוש").has("error") ||
-                                !acc.clickNodeByText("Search").has("error") ||
-                                !acc.clickNodeByText("צ'אט חדש").has("error") ||
-                                !acc.clickNodeByText("New chat").has("error")
+                            val searchClicked = !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("Search", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("New chat", skipEditable = false).has("error")
                             if (searchClicked) {
                                 kotlinx.coroutines.delay(450)
                                 acc.typeIntoFocusedOrEditable(words[0])
@@ -724,7 +766,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             if (readyToType) {
                                 kotlinx.coroutines.delay(200)
                                 acc.typeIntoFocusedOrEditable(finalBody, submitSearch = false, bottomOnly = true)
-                                kotlinx.coroutines.delay(450)
+                                kotlinx.coroutines.delay(250)
                                 val sendLabels = listOf("שלח הודעה", "שליחה", "שלח", "Send message", "Send")
                                 var sentOk = false
                                 for (lbl in sendLabels) {
@@ -748,7 +790,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         kotlinx.coroutines.delay(350)
                         toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", retApp))
                     } else if (!autoReturnPkg.isNullOrBlank()) {
-                        kotlinx.coroutines.delay(400)
+                        kotlinx.coroutines.delay(220)
                         toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", autoReturnPkg))
                     }
                 }
@@ -812,11 +854,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         kotlinx.coroutines.delay(250)
                                         if (acc.hasEditableField()) {
                                             acc.typeIntoFocusedOrEditable(searchQuery, submitSearch = true)
-                                            kotlinx.coroutines.delay(350)
-                                            if (acc.clickNodeByText("חיפוש").has("error")) {
-                                                if (acc.clickNodeByText("חפש").has("error")) {
-                                                    acc.clickNodeByText("Search")
-                                                }
+                                            kotlinx.coroutines.delay(200)
+                                            val btnOk = !acc.clickNodeByText("חפש").has("error") ||
+                                                !acc.clickNodeByText("חיפוש").has("error") ||
+                                                !acc.clickNodeByText("Search").has("error")
+                                            if (!btnOk && mappedApp == "TikTok") {
+                                                // Tap Gboard bottom-right Search/Enter key
+                                                acc.tapAt(acc.getScreenWidth() * 0.91f, acc.getScreenHeight() * 0.92f)
                                             }
                                             break
                                         }
@@ -898,11 +942,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         kotlinx.coroutines.delay(250)
                                         if (acc.hasEditableField()) {
                                             acc.typeIntoFocusedOrEditable(searchQuery, submitSearch = true)
-                                            kotlinx.coroutines.delay(350)
-                                            if (acc.clickNodeByText("חיפוש").has("error")) {
-                                                if (acc.clickNodeByText("חפש").has("error")) {
-                                                    acc.clickNodeByText("Search")
-                                                }
+                                            kotlinx.coroutines.delay(200)
+                                            val btnOk = !acc.clickNodeByText("חפש").has("error") ||
+                                                !acc.clickNodeByText("חיפוש").has("error") ||
+                                                !acc.clickNodeByText("Search").has("error")
+                                            if (!btnOk && mappedApp == "TikTok") {
+                                                // Tap Gboard bottom-right Search/Enter key
+                                                acc.tapAt(acc.getScreenWidth() * 0.91f, acc.getScreenHeight() * 0.92f)
                                             }
                                             break
                                         }
@@ -1026,9 +1072,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     if (r.has("error")) launcher.launchApp("נגן מוזיקה")
                     val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                     if (acc != null) {
-                        val shuffleLabels = listOf("ערבוב", "עירבוב", "הפעל הכול", "הפעלה אקראית", "Shuffle all", "Shuffle")
-                        for (attempt in 0 until 10) {
+                        val shuffleLabels = listOf("ערבוב", "עירבוב", "ערבב", "אקראי", "הפעלה אקראית", "הפעל בסדר אקראי", "הפעל הכול", "Shuffle all", "Shuffle")
+                        for (attempt in 0 until 80) {
                             kotlinx.coroutines.delay(300)
+                            acc.forceSkipAdNow()
                             var clicked = false
                             for (lbl in shuffleLabels) {
                                 if (!acc.clickNodeByText(lbl).has("error")) {

@@ -27,7 +27,7 @@ class GeminiApiClient {
         .connectionPool(okhttp3.ConnectionPool(5, 5, TimeUnit.MINUTES))
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
     fun preWarm() {

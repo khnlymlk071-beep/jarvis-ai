@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 class WebKnowledgeTool(private val prefs: PreferencesManager) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
         .build()
 
     suspend fun searchWebWithGrounding(query: String): JSONObject = withContext(Dispatchers.IO) {

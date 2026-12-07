@@ -82,9 +82,17 @@ class VoiceManager(context: Context) {
     fun preWarmCommonPhrases() {
         val key = prefs.getPrimaryApiKey()
         if (key.isBlank()) return
-        val voice = prefs.liveVoiceName
-        listOf("בוצע, אדוני.", "כן אדוני?", "פותח, אדוני.").forEach { phrase ->
-            fetchGeminiTtsAudio(phrase, key, voice)
+        val phrases = listOf(
+            "בוצע, אדוני.",
+            "כן אדוני?",
+            "לשירותך, בוס.",
+            "פותח, אדוני.",
+            "שולח, אדוני.",
+            "מחפש, אדוני.",
+            "מופעל, אדוני."
+        )
+        phrases.forEach { phrase ->
+            fetchGeminiTtsAudio(phrase, key, "Enceladus")
         }
     }
 
