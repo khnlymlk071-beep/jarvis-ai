@@ -85,11 +85,8 @@ class VoiceManager(context: Context) {
         val phrases = listOf(
             "בוצע, אדוני.",
             "כן אדוני?",
-            "לשירותך, בוס.",
             "פותח, אדוני.",
-            "שולח, אדוני.",
-            "מחפש, אדוני.",
-            "מופעל, אדוני."
+            "שולח, אדוני."
         )
         phrases.forEach { phrase ->
             fetchGeminiTtsAudio(phrase, key, "Enceladus")

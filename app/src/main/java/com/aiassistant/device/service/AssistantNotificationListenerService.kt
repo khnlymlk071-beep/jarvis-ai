@@ -189,9 +189,17 @@ class AssistantNotificationListenerService : NotificationListenerService() {
         val minutesAway = (System.currentTimeMillis() - AssistantAccessibilityService.lastUserActivityMs) / 60_000L
         val trulyAway10Min = !userOnDevice && minutesAway >= 10L
         val memMgr = MemoryManager(context)
+        val inActiveBotThread = memMgr.isRecentBotThread(item.title)
+        val msgLow = item.text.lowercase()
+        val botNameLow = prefs.assistantName.lowercase()
+        val addressedToBot = msgLow.contains(botNameLow) || msgLow.contains("ג'ארוויס") || msgLow.contains("גרוויס") || msgLow.contains("jarvis") || msgLow.contains("בוט") || msgLow.contains("תעזור") || msgLow.contains("תוכל לעזור")
+        val isTechOrFactual = listOf("מייל", "אימייל", "email", "מיקום", "איפה אתה", "כתובת", "זמין", "מתי תגיע", "מתי אתה", "מספר", "טלפון", "שעה").any { msgLow.contains(it) }
+        // Zero-API local filter: skip immediately if user is active (<10m) and not bot-addressed and not factual/tech
+        if (!trulyAway10Min && !inActiveBotThread && !addressedToBot && !isTechOrFactual) {
+            return
+        }
         val memory = memMgr.getAllFactsFormatted()
         val chatHistory = memMgr.getChatHistoryFormatted(item.title, 25)
-        val inActiveBotThread = memMgr.isRecentBotThread(item.title)
         val nowTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 
         val prompt =

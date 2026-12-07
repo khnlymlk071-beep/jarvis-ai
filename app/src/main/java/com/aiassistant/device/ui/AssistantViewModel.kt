@@ -542,7 +542,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }.onFailure { err ->
             _messages.value = _messages.value + ChatMessage(
                 role = MessageRole.ASSISTANT,
-                text = "שגיאה: ${err.message}",
+                text = if ((err.message ?: "").contains("429") || (err.message ?: "").contains("RESOURCE_EXHAUSTED")) {
+                    "המכסה היומית החינמית של ה-AI הסתיימה להיום (מתאפסת אוטומטית כל 24 שעות). בינתיים כל הפקודות המקומיות — הודעות, יוטיוב, טיקטוק, מוזיקה, שעה וסוללה — ממשיכות לעבוד כרגיל!"
+                } else {
+                    "שגיאה: ${err.message}"
+                },
                 isError = true
             )
         }
@@ -995,7 +999,37 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             return "מבצע קיצור שמור, אדוני."
         }
         val nameLow = prefs.assistantName.lowercase()
-        if (q in listOf(nameLow, "היי $nameLow", "שלום $nameLow", "הלו $nameLow", "היי ג'ארוויס", "שלום ג'ארוויס", "ג'ארוויס", "hey jarvis", "jarvis")) {
+        if (q in listOf(nameLow, "היי", "הי", "שלום", "הלו", "אהלן", "היי $nameLow", "שלום $nameLow", "הלו $nameLow", "היי ג'ארוויס", "שלום ג'ארוויס", "ג'ארוויס", "hey jarvis", "jarvis", "hi", "hello")) {
+            return voiceManager.randomWakeAck(prefs.assistantName)
+        }
+        if (q in listOf("מה נשמע", "מה קורה", "מה המצב", "איך אתה", "מה שלומך")) {
+            return "הכול תקין ומהיר, אדוני. במה מטפלים?"
+        }
+        if (q in listOf("בוקר טוב", "בוקר אור")) {
+            return "בוקר טוב, אדוני. המערכות מוכנות."
+        }
+        if (q in listOf("תודה", "תודה רבה", "אלוף")) {
+            return "תמיד לשירותך, אדוני."
+        }
+        if (q.contains("מצב לילה") || q in listOf("לילה טוב", "לילה טוב ג'ארוויס")) {
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                toolRegistry.executeTool("set_volume", org.json.JSONObject().put("stream", "media").put("level_percent", 20))
+            }
+            return "לילה טוב, אדוני. הנמכתי את העוצמה."
+        }
+        if (q.contains("תגביר") || q.contains("הגבר עוצמה")) {
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                toolRegistry.executeTool("set_volume", org.json.JSONObject().put("stream", "media").put("level_percent", 85))
+            }
+            return "מגביר עוצמה, אדוני."
+        }
+        if (q.contains("תנמיך") || q.contains("הנמך עוצמה")) {
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                toolRegistry.executeTool("set_volume", org.json.JSONObject().put("stream", "media").put("level_percent", 25))
+            }
+            return "מנמיך עוצמה, אדוני."
+        }
+        if (false) {
             return voiceManager.randomWakeAck(prefs.assistantName)
         }
         return when {
