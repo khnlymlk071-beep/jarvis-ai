@@ -46,6 +46,9 @@ class AssistantNotificationListenerService : NotificationListenerService() {
             timestamp = sbn.postTime,
             replyAction = replyAction
         )
+        if (replyAction != null && title.isNotBlank()) {
+            savedReplyActions[title.trim().lowercase()] = item
+        }
         recentList.addFirst(item)
         while (recentList.size > 50) {
             recentList.removeLast()
@@ -268,13 +271,18 @@ class AssistantNotificationListenerService : NotificationListenerService() {
             return JSONObject().put("count", arr.length()).put("notifications", arr)
         }
 
+        private val savedReplyActions = ConcurrentHashMap<String, NotificationItem>()
+
         fun replyToNotification(context: Context, senderOrApp: String, message: String): JSONObject {
+            val qLow = senderOrApp.trim().lowercase()
             val target = recentList.firstOrNull {
                 it.replyAction != null && (
                     it.title.contains(senderOrApp, ignoreCase = true) ||
                     it.packageName.contains(senderOrApp, ignoreCase = true)
                 )
-            } ?: return JSONObject().put("error", "No replyable notification found matching '$senderOrApp'.")
+            } ?: savedReplyActions.entries.firstOrNull { (k, v) ->
+                v.replyAction != null && (k.contains(qLow) || qLow.contains(k))
+            }?.value ?: return JSONObject().put("error", "No replyable notification found matching '$senderOrApp'.")
 
             return try {
                 sendRemoteInputReply(context, target.replyAction!!, message)

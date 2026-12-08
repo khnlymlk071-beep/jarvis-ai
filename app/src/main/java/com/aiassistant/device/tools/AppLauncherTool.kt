@@ -118,8 +118,20 @@ class AppLauncherTool(private val context: Context) {
             return JSONObject().put("error", "App not found: $appNameOrPackage")
         }
 
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launchIntent)
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        try {
+            val opts = android.app.ActivityOptions.makeBasic()
+            val w = context.resources.displayMetrics.widthPixels
+            val h = context.resources.displayMetrics.heightPixels
+            opts.setLaunchBounds(android.graphics.Rect((w * 0.08f).toInt(), (h * 0.12f).toInt(), (w * 0.92f).toInt(), (h * 0.55f).toInt()))
+            try {
+                val method = android.app.ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+                method.invoke(opts, 5)
+            } catch (_: Throwable) {}
+            context.startActivity(launchIntent, opts.toBundle())
+        } catch (_: Throwable) {
+            context.startActivity(launchIntent)
+        }
         return JSONObject().put("status", "launched").put("target", appNameOrPackage)
     }
 

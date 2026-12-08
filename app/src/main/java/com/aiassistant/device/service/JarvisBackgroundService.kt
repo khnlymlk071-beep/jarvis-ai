@@ -69,40 +69,89 @@ class JarvisBackgroundService : Service() {
         serviceScope.launch {
             while (isActive) {
                 if (prefs.apiKey.isBlank()) {
-                    delay(5000)
+                    delay(4000)
                     continue
                 }
-                val samples = try { voiceProfile.recordUtteranceWithVad() } catch (_: Throwable) { null }
-                if (samples == null) {
-                    delay(250)
-                    continue
-                }
-                if (prefs.enforceSpeakerVerification && voiceProfile.hasEnrolledVoice()) {
-                    val (isOwner, _) = voiceProfile.verifySpeaker(samples)
-                    if (!isOwner) continue
-                }
-
-                val wavB64 = Base64.encodeToString(voiceProfile.pcmToWavBytes(samples), Base64.NO_WRAP)
-                val res = engine.runAudioTurn(
-                    wavBase64 = wavB64,
-                    apiKey = prefs.apiKey,
-                    model = prefs.modelName,
-                    systemPrompt = prefs.systemPrompt,
-                    requireConfirmationForSensitive = false,
-                    maxSteps = 6,
-                    onToolLog = { _, _, _, _ -> },
-                    onConfirmSensitiveTool = { true }
-                )
-                res.onSuccess { reply ->
-                    val clean = reply.trim()
-                    if (clean.isNotBlank() && !clean.contains("[SILENT]")) {
-                        val done = CompletableDeferred<Unit>()
-                        voiceManager.speak(clean) { done.complete(Unit) }
-                        done.await()
+                val spokenText = listenOnceViaSpeechRecognizer()
+                if (spokenText.isNotBlank()) {
+                    val intent = Intent("com.aiassistant.device.ACTION_SPOKEN_COMMAND").apply {
+                        setPackage(packageName)
+                        putExtra("text", spokenText)
                     }
+                    sendBroadcast(intent)
+                    delay(1200)
+                } else {
+                    delay(350)
                 }
             }
         }
+    }
+
+    private suspend fun listenOnceViaSpeechRecognizer(): String {
+        val deferred = CompletableDeferred<String>()
+        kotlinx.coroutines.withContext(Dispatchers.Main) {
+            try {
+                if (!SpeechRecognizer.isRecognitionAvailable(this@JarvisBackgroundService)) {
+                    deferred.complete("")
+                    return@withContext
+                }
+                val sr = SpeechRecognizer.createSpeechRecognizer(this@JarvisBackgroundService)
+                var lastPartial = ""
+                var done = false
+                var silenceJob: kotlinx.coroutines.Job? = null
+                fun finish(txt: String) {
+                    if (done) return
+                    done = true
+                    silenceJob?.cancel()
+                    try { sr.destroy() } catch (_: Throwable) {}
+                    deferred.complete(txt)
+                }
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                }
+                sr.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {
+                        if (lastPartial.isNotBlank()) {
+                            serviceScope.launch {
+                                delay(120)
+                                kotlinx.coroutines.withContext(Dispatchers.Main) { finish(lastPartial) }
+                            }
+                        }
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                        if (partial.isNotEmpty()) {
+                            lastPartial = partial
+                            silenceJob?.cancel()
+                            silenceJob = serviceScope.launch {
+                                delay(450)
+                                kotlinx.coroutines.withContext(Dispatchers.Main) { finish(lastPartial) }
+                            }
+                        }
+                    }
+                    override fun onResults(results: Bundle?) {
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                        finish(spoken.ifBlank { lastPartial })
+                    }
+                    override fun onError(error: Int) {
+                        finish(lastPartial)
+                    }
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                sr.startListening(intent)
+            } catch (_: Throwable) {
+                if (!deferred.isCompleted) deferred.complete("")
+            }
+        }
+        return kotlinx.coroutines.withTimeoutOrNull(12_000L) { deferred.await() } ?: ""
+    }
     }
 
     private fun createChannel() {

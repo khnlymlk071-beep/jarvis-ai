@@ -39,7 +39,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val apiClient = GeminiApiClient()
     private val toolRegistry = ToolRegistry(application, prefs, apiClient, memoryManager)
     private val agentEngine = GeminiAgentEngine(apiClient, toolRegistry, memoryManager, prefs)
-    private val voiceManager = VoiceManager(application)
+    val voiceManager = VoiceManager(application)
     private val proactiveMonitor = JarvisProactiveMonitor(application)
     val voiceProfile = VoiceProfileManager(application, prefs)
 
@@ -88,6 +88,22 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
         } catch (_: Throwable) {}
         com.aiassistant.device.service.DailyCouncilReceiver.scheduleDailyAt2200(getApplication())
+        try {
+            val spokenReceiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: android.content.Context?, i: android.content.Intent?) {
+                    val spoken = i?.getStringExtra("text")?.trim().orEmpty()
+                    if (spoken.isNotBlank()) {
+                        sendMessage(spoken)
+                    }
+                }
+            }
+            val filter = android.content.IntentFilter("com.aiassistant.device.ACTION_SPOKEN_COMMAND")
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                getApplication<Application>().registerReceiver(spokenReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                getApplication<Application>().registerReceiver(spokenReceiver, filter)
+            }
+        } catch (_: Throwable) {}
         com.aiassistant.device.agent.WatchdogAgent(getApplication()).start {
             // Reset stale listening/running lock if stuck
         }
@@ -376,10 +392,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         listenJob?.cancel()
         listenJob = viewModelScope.launch {
             while (_handsFreeMode.value) {
-                if (!_isRunning.value) {
-                    captureAndProcessOnce()
+                if (!_isRunning.value && !_isListening.value) {
+                    startVoiceInputOnce()
                 }
-                delay(250)
+                delay(350)
             }
         }
     }
@@ -694,7 +710,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     if (altRes != null && !altRes.has("error")) return@launch
 
                     // Tier 3: Opener + Typer on Google Chat or TikTok + Auto-Return to previous scrolling app
-                    val autoReturnPkg = com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundPackage
+                    val fgAgeMs = System.currentTimeMillis() - com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundTimestampMs
+                    val autoReturnPkg = if (fgAgeMs in 0..20_000L) com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundPackage else null
                     val targetAppForSend = if (isTikTokSend) "TikTok" else "Chat"
                     if (!isTikTokSend && !autoReturnPkg.isNullOrBlank()) {
                         com.aiassistant.device.tools.AppLauncherTool(getApplication()).launchInSmallWindow("Chat")
@@ -832,25 +849,19 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     if (mappedApp == "TikTok") {
                                         for (wp in 0 until 16) {
                                             if (acc.getActivePackage().contains("musically") || acc.getActivePackage().contains("trill")) break
-                                            kotlinx.coroutines.delay(250)
+                                            kotlinx.coroutines.delay(150)
                                         }
-                                        kotlinx.coroutines.delay(400)
+                                        kotlinx.coroutines.delay(180)
                                     }
-                                    var searchOpened = false
-                                    val searchLabels = listOf("חיפוש", "חפש", "Search", "גלה", "Discover")
-                                    for (attempt in 0 until 6) {
-                                        if (acc.hasEditableField()) {
-                                            searchOpened = true
-                                            break
-                                        }
+                                    var searchOpened = acc.hasEditableField()
+                                    if (!searchOpened) {
+                                        val searchLabels = listOf("חיפוש", "חפש", "Search", "גלה", "Discover")
                                         for (lbl in searchLabels) {
                                             if (!acc.clickNodeByText(lbl).has("error")) {
                                                 searchOpened = true
                                                 break
                                             }
                                         }
-                                        if (searchOpened) break
-                                        kotlinx.coroutines.delay(300)
                                     }
                                     if (!searchOpened && mappedApp == "TikTok") {
                                         val w = acc.getScreenWidth()
@@ -866,13 +877,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         if (acc.hasEditableField()) {
                                             acc.typeIntoFocusedOrEditable(searchQuery, submitSearch = true)
                                             kotlinx.coroutines.delay(200)
-                                            val btnOk = !acc.clickNodeByText("חפש").has("error") ||
-                                                !acc.clickNodeByText("חיפוש").has("error") ||
-                                                !acc.clickNodeByText("Search").has("error")
-                                            if (!btnOk && mappedApp == "TikTok") {
-                                                acc.tapAt(acc.getScreenWidth() * 0.91f, acc.getScreenHeight() * 0.92f)
-                                                kotlinx.coroutines.delay(180)
+                                            if (mappedApp == "TikTok") {
+                                                acc.clickNodeByText("חפש")
                                                 acc.submitTopSearchFallback()
+                                            } else {
+                                                if (acc.clickNodeByText("חפש").has("error")) {
+                                                    if (acc.clickNodeByText("חיפוש").has("error")) {
+                                                        acc.clickNodeByText("Search")
+                                                    }
+                                                }
                                             }
                                             break
                                         }
@@ -921,25 +934,19 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     if (mappedApp == "TikTok") {
                                         for (wp in 0 until 16) {
                                             if (acc.getActivePackage().contains("musically") || acc.getActivePackage().contains("trill")) break
-                                            kotlinx.coroutines.delay(250)
+                                            kotlinx.coroutines.delay(150)
                                         }
-                                        kotlinx.coroutines.delay(400)
+                                        kotlinx.coroutines.delay(180)
                                     }
-                                    var searchOpened = false
-                                    val searchLabels = listOf("חיפוש", "חפש", "Search", "גלה", "Discover")
-                                    for (attempt in 0 until 6) {
-                                        if (acc.hasEditableField()) {
-                                            searchOpened = true
-                                            break
-                                        }
+                                    var searchOpened = acc.hasEditableField()
+                                    if (!searchOpened) {
+                                        val searchLabels = listOf("חיפוש", "חפש", "Search", "גלה", "Discover")
                                         for (lbl in searchLabels) {
                                             if (!acc.clickNodeByText(lbl).has("error")) {
                                                 searchOpened = true
                                                 break
                                             }
                                         }
-                                        if (searchOpened) break
-                                        kotlinx.coroutines.delay(300)
                                     }
                                     if (!searchOpened && mappedApp == "TikTok") {
                                         val w = acc.getScreenWidth()
@@ -955,13 +962,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         if (acc.hasEditableField()) {
                                             acc.typeIntoFocusedOrEditable(searchQuery, submitSearch = true)
                                             kotlinx.coroutines.delay(200)
-                                            val btnOk = !acc.clickNodeByText("חפש").has("error") ||
-                                                !acc.clickNodeByText("חיפוש").has("error") ||
-                                                !acc.clickNodeByText("Search").has("error")
-                                            if (!btnOk && mappedApp == "TikTok") {
-                                                acc.tapAt(acc.getScreenWidth() * 0.91f, acc.getScreenHeight() * 0.92f)
-                                                kotlinx.coroutines.delay(180)
+                                            if (mappedApp == "TikTok") {
+                                                acc.clickNodeByText("חפש")
                                                 acc.submitTopSearchFallback()
+                                            } else {
+                                                if (acc.clickNodeByText("חפש").has("error")) {
+                                                    if (acc.clickNodeByText("חיפוש").has("error")) {
+                                                        acc.clickNodeByText("Search")
+                                                    }
+                                                }
                                             }
                                             break
                                         }
@@ -1110,6 +1119,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 "איזה שיר לחפש, אדוני?"
             }
+            q.contains("מצב חופשי") || q.contains("חלונית קטנה") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform()
+                }
+                return "מעביר את האפליקציה למצב חופשי, אדוני."
+            }
             q.contains("תשמע אותי כל הזמן") || q.contains("שישמע אותי כל הזמן") || q.contains("האזנה רציפה") || q.contains("תדליק את הרמקול") -> {
                 setScreenOffBackgroundService(true)
                 "הפעלתי האזנה רציפה ברקע, אדוני."
@@ -1125,6 +1140,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         for (attempt in 0 until 80) {
                             kotlinx.coroutines.delay(300)
                             acc.forceSkipAdNow()
+                            if (attempt == 15 || attempt == 30 || attempt == 45) {
+                                acc.tapCornerAdClose()
+                            }
                             var clicked = false
                             for (lbl in shuffleLabels) {
                                 if (!acc.clickNodeByText(lbl).has("error")) {

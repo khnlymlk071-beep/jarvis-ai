@@ -35,6 +35,7 @@ class AssistantAccessibilityService : AccessibilityService() {
             !pkg.contains("inputmethod", ignoreCase = true)
         ) {
             lastForegroundPackage = pkg
+            lastForegroundTimestampMs = System.currentTimeMillis()
         }
         // Lightweight 0ms Auto-Ad-Skipper across all apps (throttled every 600ms)
         val now = System.currentTimeMillis()
@@ -48,6 +49,13 @@ class AssistantAccessibilityService : AccessibilityService() {
         trySkipAd(getActivePackage())
     }
 
+    fun tapCornerAdClose() {
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val h = resources.displayMetrics.heightPixels.toFloat()
+        tapAt(w * 0.92f, h * 0.065f)
+        tapAt(w * 0.08f, h * 0.065f)
+    }
+
     private fun trySkipAd(pkg: String) {
         try {
             val roots = mutableListOf<AccessibilityNodeInfo>()
@@ -57,7 +65,7 @@ class AssistantAccessibilityService : AccessibilityService() {
             rootInActiveWindow?.let { if (it !in roots) roots.add(it) }
             if (roots.isEmpty()) return
 
-            val alwaysSkip = listOf("דלג על המודעה", "דלג על מודעות", "דלג על מודעה", "דילוג", "Skip Ad", "Skip Ads", "סגור מודעה", "Close ad")
+            val alwaysSkip = listOf("דלג על המודעה", "דלג על מודעות", "דלג על מודעה", "דילוג", "המשך לאפליקציה", "Continue to app", "לא תודה", "No thanks", "Skip Ad", "Skip Ads", "סגור מודעה", "Close ad", "✕", "×")
             val adIds = listOf("skip_ad", "ad_skip", "tt_video_ad_close", "interstitial_close", "ia_tv_close_button", "mbridge_iv_close")
             for (root in roots) {
                 for (idPart in adIds) {
@@ -194,8 +202,11 @@ class AssistantAccessibilityService : AccessibilityService() {
         val rect = Rect()
         topEdit.getBoundsInScreen(rect)
         val w = resources.displayMetrics.widthPixels.toFloat()
-        // Tap first autocomplete suggestion right below the search bar
-        tapAt(w * 0.50f, (rect.bottom + 85).toFloat())
+        // Tap Search button right next to the search bar (left in RTL Hebrew, right in LTR) AND first autocomplete item
+        val btnX = if (rect.left > w * 0.12f) (rect.left - 65f) else (w - 65f)
+        tapAt(btnX, rect.centerY().toFloat())
+        Thread.sleep(150)
+        tapAt(w * 0.50f, (rect.bottom + 120).toFloat())
     }
 
     fun tapNodeByText(query: String): JSONObject {
@@ -254,6 +265,38 @@ class AssistantAccessibilityService : AccessibilityService() {
         val dispatched = dispatchGesture(gesture, null, null)
         return JSONObject().put("status", if (dispatched) "tapped" else "failed")
             .put("x", x).put("y", y)
+    }
+
+    fun longPressAt(x: Float, y: Float): JSONObject {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 650))
+            .build()
+        val dispatched = dispatchGesture(gesture, null, null)
+        return JSONObject().put("status", if (dispatched) "long_pressed" else "failed")
+    }
+
+    fun moveCurrentAppToFreeform(): Boolean {
+        return try {
+            performGlobal("recents")
+            Thread.sleep(500)
+            val w = resources.displayMetrics.widthPixels.toFloat()
+            val h = resources.displayMetrics.heightPixels.toFloat()
+            tapAt(w * 0.50f, h * 0.17f)
+            Thread.sleep(400)
+            if (clickNodeByText("מצב חופשי", skipEditable = true).has("error") &&
+                clickNodeByText("Freeform", skipEditable = true).has("error")
+            ) {
+                longPressAt(w * 0.50f, h * 0.17f)
+                Thread.sleep(450)
+                !clickNodeByText("מצב חופשי", skipEditable = true).has("error") ||
+                    !clickNodeByText("Freeform", skipEditable = true).has("error")
+            } else {
+                true
+            }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun swipe(x1: Float, y1: Float, x2: Float, y2: Float): JSONObject {
@@ -386,6 +429,9 @@ class AssistantAccessibilityService : AccessibilityService() {
         var instance: AssistantAccessibilityService? = null
         @Volatile
         var lastForegroundPackage: String? = null
+            private set
+        @Volatile
+        var lastForegroundTimestampMs: Long = 0L
             private set
         @Volatile
         var lastUserActivityMs: Long = System.currentTimeMillis()

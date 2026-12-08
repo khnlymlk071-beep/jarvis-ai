@@ -303,6 +303,7 @@ fun SettingsScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier)
                     viewModel.prefs.googleOAuthToken = oauthToken
                     viewModel.prefs.chatWebhooks = chatWebhooks
                     viewModel.prefs.targetLinkSite = targetLinkSite
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) { viewModel.voiceManager.preWarmCommonPhrases() }
                     viewModel.prefs.modelName = modelName
                     viewModel.prefs.seniorAdvisorModel = seniorModel
                     viewModel.prefs.liveModelName = liveModelName
