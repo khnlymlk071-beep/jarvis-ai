@@ -1,0 +1,107 @@
+package com.aiassistant.device
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import com.aiassistant.device.ui.AppsScreen
+import com.aiassistant.device.ui.FileManagerScreen
+import com.aiassistant.device.ui.MapsTransitScreen
+import com.aiassistant.device.ui.MusicPlayerScreen
+import com.aiassistant.device.ui.AssistantViewModel
+import com.aiassistant.device.ui.ChatScreen
+import com.aiassistant.device.ui.PermissionsScreen
+import com.aiassistant.device.ui.SettingsScreen
+import com.aiassistant.device.ui.theme.AndroidAIAssistantTheme
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: AssistantViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleAssistIntent(intent)
+        setContent {
+            AndroidAIAssistantTheme {
+                AssistantRoot(viewModel = viewModel)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleAssistIntent(intent)
+    }
+
+    private fun handleAssistIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_ASSIST) {
+            viewModel.activateFromSystemAssist()
+        }
+    }
+}
+
+@Composable
+fun AssistantRoot(viewModel: AssistantViewModel) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "J.A.R.V.I.S.") },
+                    label = { Text("J.A.R.V.I.S.") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Default.Apps, contentDescription = "אפליקציות") },
+                    label = { Text("אפליקציות") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Default.Security, contentDescription = "הרשאות") },
+                    label = { Text("הרשאות") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = "הגדרות") },
+                    label = { Text("הגדרות") }
+                )
+            }
+        }
+    ) { innerPadding ->
+        val modifier = Modifier.padding(innerPadding)
+        when (selectedTab) {
+            0 -> ChatScreen(viewModel = viewModel, modifier = modifier)
+            1 -> AppsScreen(viewModel = viewModel, onNavigateToChat = { selectedTab = 0 }, onOpenMapsHub = { selectedTab = 4 }, onOpenFileManager = { selectedTab = 5 }, onOpenMusicPlayer = { selectedTab = 6 }, modifier = modifier)
+            2 -> PermissionsScreen(modifier = modifier)
+            3 -> SettingsScreen(viewModel = viewModel, modifier = modifier)
+            4 -> MapsTransitScreen(viewModel = viewModel, onBack = { selectedTab = 1 }, modifier = modifier)
+            5 -> FileManagerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
+            6 -> MusicPlayerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
+        }
+    }
+}
