@@ -988,7 +988,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mapped))
                     if (mapped != "Settings") {
                         kotlinx.coroutines.delay(450)
-                        com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform()
+                        com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform(mapped)
                     }
                 }
                 return "פותח את $mapped בחלונית, אדוני."
@@ -1121,7 +1121,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
             q.contains("מצב חופשי") || q.contains("חלונית קטנה") -> {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform(mapped)
+                    com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform()
                 }
                 return "מעביר את האפליקציה למצב חופשי, אדוני."
             }
