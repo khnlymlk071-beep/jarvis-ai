@@ -76,9 +76,10 @@ class JarvisBackgroundService : Service() {
                 // Wait quietly with local VAD before waking SpeechRecognizer (prevents mic icon flickering)
                 val samples = try { voiceProfile.recordUtteranceWithVad() } catch (_: Throwable) { null }
                 if (samples == null) {
-                    delay(600)
+                    delay(450)
                     continue
                 }
+                delay(180)
                 val spokenText = listenOnceViaSpeechRecognizer()
                 if (spokenText.isNotBlank()) {
                     val intent = Intent("com.aiassistant.device.ACTION_SPOKEN_COMMAND").apply {

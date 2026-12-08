@@ -665,7 +665,43 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             .replace(" tiktok", " ")
             .replace(rxWhitespace, " ")
             .trim()
-        val cleanSendHead = normalizedSendInput.removePrefix("אני רוצה ").removePrefix("אפשר ").removePrefix("בבקשה ").trim()
+        val cleanSendHead = normalizedSendInput
+            .removePrefix("אני רוצה ")
+            .removePrefix("אפשר ")
+            .removePrefix("בבקשה ")
+            .removePrefix("תתחיל ")
+            .trim()
+        if (cleanSendHead.startsWith("לפתוח שיחה עם ") || cleanSendHead.startsWith("פתח שיחה עם ") || cleanSendHead.startsWith("תפתח שיחה עם ") || cleanSendHead.startsWith("התחל שיחה עם ")) {
+            val contactOnly = cleanSendHead
+                .removePrefix("לפתוח שיחה עם ")
+                .removePrefix("פתח שיחה עם ")
+                .removePrefix("תפתח שיחה עם ")
+                .removePrefix("התחל שיחה עם ")
+                .trim()
+            if (contactOnly.isNotBlank()) {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", "Chat"))
+                    val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+                    if (acc != null) {
+                        for (wp in 0 until 18) {
+                            if (acc.getActivePackage().contains("dynamite", ignoreCase = true)) break
+                            kotlinx.coroutines.delay(120)
+                        }
+                        acc.moveCurrentAppToFreeform("Chat")
+                        kotlinx.coroutines.delay(350)
+                        if (acc.clickNodeByText(contactOnly).has("error")) {
+                            if (!acc.clickNodeByText("חיפוש", skipEditable = false).has("error") || !acc.clickNodeByText("Search", skipEditable = false).has("error")) {
+                                kotlinx.coroutines.delay(350)
+                                acc.typeIntoFocusedOrEditable(contactOnly)
+                                kotlinx.coroutines.delay(450)
+                                acc.clickNodeByText(contactOnly)
+                            }
+                        }
+                    }
+                }
+                return "פותח שיחה עם $contactOnly בחלונית, אדוני."
+            }
+        }
         if ((cleanSendHead.startsWith("לשלוח הודעה ל") || cleanSendHead.startsWith("שלח הודעה ל") || cleanSendHead.startsWith("תשלח הודעה ל") || cleanSendHead.startsWith("לשלוח ל") || cleanSendHead.startsWith("שלח ל") || cleanSendHead.startsWith("תשלח ל")) && !cleanSendHead.contains("sms") && !cleanSendHead.contains("סמס") && !cleanSendHead.contains("מייל")) {
             val rest = cleanSendHead
                 .removePrefix("לשלוח הודעה ל")
@@ -725,6 +761,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
                             kotlinx.coroutines.delay(120)
                         }
+                        acc.moveCurrentAppToFreeform(targetAppForSend)
+                        kotlinx.coroutines.delay(250)
                         if (isTikTokSend) {
                             kotlinx.coroutines.delay(700)
                             val inboxLabels = listOf("תיבת דואר", "דואר נכנס", "הודעות", "Inbox", "Messages")
@@ -823,11 +861,17 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         val enc = java.net.URLEncoder.encode(searchQuery, "UTF-8")
                         when (mappedApp) {
-                            "YouTube" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
+                            "YouTube" -> {
+                                toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
+                                kotlinx.coroutines.delay(500)
+                                com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform("YouTube")
+                            }
                             "Maps" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "geo:0,0?q=$enc"))
                             "Google Play" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "market://search?q=$enc"))
                             else -> {
                                 toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mappedApp))
+                                kotlinx.coroutines.delay(350)
+                                com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform(mappedApp)
                                 val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                                 if (acc != null) {
                                     if (mappedApp == "TikTok") {
@@ -848,18 +892,24 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         }
                                     }
                                     if (!searchOpened && mappedApp == "TikTok") {
-                                        val w = acc.getScreenWidth()
-                                        val h = acc.getScreenHeight()
-                                        val candidates = listOf(
-                                            w * 0.09f to h * 0.062f,
-                                            w * 0.91f to h * 0.062f,
-                                            w * 0.09f to h * 0.082f,
-                                            w * 0.91f to h * 0.082f
-                                        )
-                                        for ((cx, cy) in candidates) {
-                                            acc.tapAt(cx, cy)
-                                            kotlinx.coroutines.delay(350)
-                                            if (acc.hasEditableField()) break
+                                        if (acc.clickSearchIconByViewId()) {
+                                            kotlinx.coroutines.delay(300)
+                                            searchOpened = acc.hasEditableField()
+                                        }
+                                        if (!searchOpened) {
+                                            val w = acc.getScreenWidth()
+                                            val h = acc.getScreenHeight()
+                                            val candidates = listOf(
+                                                w * 0.09f to h * 0.075f,
+                                                w * 0.91f to h * 0.075f,
+                                                w * 0.09f to h * 0.095f,
+                                                w * 0.91f to h * 0.095f
+                                            )
+                                            for ((cx, cy) in candidates) {
+                                                acc.tapAt(cx, cy)
+                                                kotlinx.coroutines.delay(300)
+                                                if (acc.hasEditableField()) break
+                                            }
                                         }
                                     }
                                     for (w in 0 until 10) {
@@ -913,12 +963,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         val enc = java.net.URLEncoder.encode(searchQuery, "UTF-8")
                         when (mappedApp) {
-                            "YouTube" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
+                            "YouTube" -> {
+                                toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
+                                kotlinx.coroutines.delay(500)
+                                com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform("YouTube")
+                            }
                             "Google" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.google.com/search?q=$enc"))
                             "Maps" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "geo:0,0?q=$enc"))
                             "Google Play" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "market://search?q=$enc"))
                             else -> {
                                 toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mappedApp))
+                                kotlinx.coroutines.delay(350)
+                                com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform(mappedApp)
                                 val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                                 if (acc != null) {
                                     if (mappedApp == "TikTok") {
@@ -939,18 +995,24 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         }
                                     }
                                     if (!searchOpened && mappedApp == "TikTok") {
-                                        val w = acc.getScreenWidth()
-                                        val h = acc.getScreenHeight()
-                                        val candidates = listOf(
-                                            w * 0.09f to h * 0.062f,
-                                            w * 0.91f to h * 0.062f,
-                                            w * 0.09f to h * 0.082f,
-                                            w * 0.91f to h * 0.082f
-                                        )
-                                        for ((cx, cy) in candidates) {
-                                            acc.tapAt(cx, cy)
-                                            kotlinx.coroutines.delay(350)
-                                            if (acc.hasEditableField()) break
+                                        if (acc.clickSearchIconByViewId()) {
+                                            kotlinx.coroutines.delay(300)
+                                            searchOpened = acc.hasEditableField()
+                                        }
+                                        if (!searchOpened) {
+                                            val w = acc.getScreenWidth()
+                                            val h = acc.getScreenHeight()
+                                            val candidates = listOf(
+                                                w * 0.09f to h * 0.075f,
+                                                w * 0.91f to h * 0.075f,
+                                                w * 0.09f to h * 0.095f,
+                                                w * 0.91f to h * 0.095f
+                                            )
+                                            for ((cx, cy) in candidates) {
+                                                acc.tapAt(cx, cy)
+                                                kotlinx.coroutines.delay(300)
+                                                if (acc.hasEditableField()) break
+                                            }
                                         }
                                     }
                                     for (w in 0 until 10) {
@@ -1134,6 +1196,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     val launcher = com.aiassistant.device.tools.AppLauncherTool(getApplication())
                     val r = launcher.launchApp("DDMusic")
                     if (r.has("error")) launcher.launchApp("נגן מוזיקה")
+                    kotlinx.coroutines.delay(400)
+                    com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform()
                     val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                     if (acc != null) {
                         val shuffleLabels = listOf("ערבוב", "עירבוב", "ערבב", "אקראי", "הפעלה אקראית", "הפעל בסדר אקראי", "הפעל הכול", "Shuffle all", "Shuffle")

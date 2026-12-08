@@ -52,8 +52,14 @@ class AssistantAccessibilityService : AccessibilityService() {
     fun tapCornerAdClose() {
         val w = resources.displayMetrics.widthPixels.toFloat()
         val h = resources.displayMetrics.heightPixels.toFloat()
-        tapAt(w * 0.92f, h * 0.065f)
-        tapAt(w * 0.08f, h * 0.065f)
+        tapAt(w * 0.93f, h * 0.055f)
+    }
+
+    fun clickSearchIconByViewId(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val node = findNodeByViewId(root, "search") ?: return false
+        clickOrTapNode(node)
+        return true
     }
 
     private fun trySkipAd(pkg: String) {
