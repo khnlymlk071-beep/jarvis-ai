@@ -39,7 +39,7 @@ class AssistantAccessibilityService : AccessibilityService() {
         }
         // Lightweight 0ms Auto-Ad-Skipper across all apps (throttled every 600ms)
         val now = System.currentTimeMillis()
-        if (pkg != "com.aiassistant.device" && pkg != "com.android.settings" && now - lastAdCheckMs >= 600L) {
+        if (pkg !in setOf("com.aiassistant.device", "com.android.settings", "com.google.android.apps.bard", "com.termux") && !pkg.contains("inputmethod") && now - lastAdCheckMs >= 600L) {
             lastAdCheckMs = now
             trySkipAd(pkg)
         }
@@ -234,15 +234,53 @@ class AssistantAccessibilityService : AccessibilityService() {
         tapAt(targetX, rect.centerY().toFloat())
     }
 
-    fun clickLinkBelowSearchBar(query: String): Boolean {
+    fun clickContactResultBelowSearch(query: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val win = getWindowBounds()
-        val minY = (win.top + win.height() * 0.24f).toInt()
-        val node = findBottomNodeByText(root, query, minY)
-            ?: findBottomNodeByText(root, "http", minY)
-            ?: return false
+        val minY = (win.top + win.height() * 0.22f).toInt()
+        val node = findBottomNodeByText(root, query, minY) ?: return false
         clickOrTapNode(node)
         return true
+    }
+
+    fun clickLinkBelowSearchBar(query: String): Boolean {
+        val root = rootInActiveWindow
+        val win = getWindowBounds()
+        if (root != null) {
+            val minY = (win.top + win.height() * 0.24f).toInt()
+            val node = findBottomNodeByText(root, query, minY)
+                ?: findBottomNodeByText(root, "http", minY)
+            if (node != null) {
+                clickOrTapNode(node)
+                return true
+            }
+        }
+        // Fallback: tap #1 organic Google search result position
+        tapAt(win.centerX().toFloat(), win.top + win.height() * 0.36f)
+        return true
+    }
+
+    fun clickSmallTopCornerButton(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val win = getWindowBounds()
+        val maxY = (win.top + win.height() * 0.14f).toInt()
+        val node = findSmallClickableInTop(root, maxY) ?: return false
+        clickOrTapNode(node)
+        return true
+    }
+
+    private fun findSmallClickableInTop(node: AccessibilityNodeInfo, maxY: Int): AccessibilityNodeInfo? {
+        if (node.isClickable && !node.isEditable) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            if (r.centerY() in 10..maxY && r.width() in 24..160 && r.height() in 24..160) {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { c -> findSmallClickableInTop(c, maxY)?.let { return it } }
+        }
+        return null
     }
 
     fun submitTopSearchFallback() {

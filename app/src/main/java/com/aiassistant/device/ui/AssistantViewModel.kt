@@ -70,6 +70,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var confirmationDeferred: CompletableDeferred<Boolean>? = null
     private var activeJob: Job? = null
+    private var activeUiJob: Job? = null
     private var listenJob: Job? = null
     private var monitorJob: Job? = null
     private var liveClient: GeminiLiveClient? = null
@@ -800,14 +801,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 kotlinx.coroutines.delay(450)
                                 acc.typeIntoFocusedOrEditable(words[0])
                                 kotlinx.coroutines.delay(350)
-                                for (attempt in 0 until 10) {
-                                    kotlinx.coroutines.delay(200)
-                                    if (words.size >= 3 && (!acc.clickNodeByText("${words[0]} ${words[1]}").has("error") || !acc.tapNodeByText("${words[0]} ${words[1]}").has("error"))) {
+                                for (attempt in 0 until 12) {
+                                    kotlinx.coroutines.delay(180)
+                                    if (words.size >= 3 && acc.clickContactResultBelowSearch("${words[0]} ${words[1]}")) {
                                         clickedName = "${words[0]} ${words[1]}"
                                         finalBody = words.drop(2).joinToString(" ")
                                         break
                                     }
-                                    if (!acc.clickNodeByText(words[0]).has("error") || !acc.tapNodeByText(words[0]).has("error")) {
+                                    if (acc.clickContactResultBelowSearch(words[0])) {
                                         clickedName = words[0]
                                         finalBody = words.drop(1).joinToString(" ")
                                         break
@@ -818,6 +819,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         if (clickedName != null) {
                             var readyToType = false
                             for (w in 0 until 18) {
+                                if (!acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
                                 kotlinx.coroutines.delay(140)
                                 if (acc.hasBottomMessageBox()) {
                                     readyToType = true
@@ -827,12 +829,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     acc.tapNodeByText(clickedName)
                                 }
                             }
-                            if (readyToType) {
+                            if (readyToType && acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) {
                                 kotlinx.coroutines.delay(200)
                                 acc.typeIntoFocusedOrEditable(finalBody, submitSearch = false, bottomOnly = true)
                                 kotlinx.coroutines.delay(250)
-                                if (!acc.clickBottomSendButton()) {
-                                    acc.tapNextToBottomBox()
+                                if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) {
+                                    if (!acc.clickBottomSendButton()) {
+                                        acc.tapNextToBottomBox()
+                                    }
                                 }
                             }
                         }
@@ -882,7 +886,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                             kotlinx.coroutines.delay(150)
                                         }
                                         acc.moveCurrentAppToFreeform("TikTok")
-                                        kotlinx.coroutines.delay(350)
+                                        kotlinx.coroutines.delay(150)
                                     } else {
                                         kotlinx.coroutines.delay(350)
                                         acc.moveCurrentAppToFreeform(mappedApp)
@@ -912,13 +916,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                             )
                                             for ((cx, cy) in candidates) {
                                                 acc.tapAt(cx, cy)
-                                                kotlinx.coroutines.delay(300)
+                                                kotlinx.coroutines.delay(180)
                                                 if (acc.hasEditableField()) break
                                             }
                                         }
                                     }
                                     for (w in 0 until 10) {
                                         kotlinx.coroutines.delay(250)
+                                        if (mappedApp == "TikTok" && !acc.getActivePackage().contains("musically") && !acc.getActivePackage().contains("trill")) break
                                         if (acc.hasEditableField()) {
                                             acc.typeIntoFocusedOrEditable(searchQuery, submitSearch = true)
                                             kotlinx.coroutines.delay(200)
@@ -986,7 +991,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                             kotlinx.coroutines.delay(150)
                                         }
                                         acc.moveCurrentAppToFreeform("TikTok")
-                                        kotlinx.coroutines.delay(350)
+                                        kotlinx.coroutines.delay(150)
                                     } else {
                                         kotlinx.coroutines.delay(350)
                                         acc.moveCurrentAppToFreeform(mappedApp)
@@ -1016,13 +1021,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                             )
                                             for ((cx, cy) in candidates) {
                                                 acc.tapAt(cx, cy)
-                                                kotlinx.coroutines.delay(300)
+                                                kotlinx.coroutines.delay(180)
                                                 if (acc.hasEditableField()) break
                                             }
                                         }
                                     }
                                     for (w in 0 until 10) {
                                         kotlinx.coroutines.delay(250)
+                                        if (mappedApp == "TikTok" && !acc.getActivePackage().contains("musically") && !acc.getActivePackage().contains("trill")) break
                                         if (acc.hasEditableField()) {
                                             acc.typeIntoFocusedOrEditable(searchQuery, submitSearch = true)
                                             kotlinx.coroutines.delay(200)
@@ -1208,6 +1214,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         for (attempt in 0 until 80) {
                             kotlinx.coroutines.delay(280)
                             val activePkg = acc.getActivePackage()
+                            if (activePkg.contains("bard") || activePkg.contains("termux") || activePkg.contains("settings")) break
                             // If ad redirected to Google Play Store install sheet, press Back immediately!
                             if (activePkg.contains("vending") || activePkg.contains("chrome")) {
                                 acc.performGlobal("back")
@@ -1215,8 +1222,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 continue
                             }
                             acc.forceSkipAdNow()
-                            if (attempt > 6 && attempt % 8 == 0) {
-                                acc.tapCornerAdClose()
+                            if (attempt > 4 && attempt % 5 == 0) {
+                                if (!acc.clickSmallTopCornerButton()) {
+                                    acc.tapCornerAdClose()
+                                }
                             }
                             var clicked = false
                             for (lbl in shuffleLabels) {
