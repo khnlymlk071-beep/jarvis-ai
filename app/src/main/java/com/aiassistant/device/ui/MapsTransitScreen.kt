@@ -334,7 +334,7 @@ private suspend fun calculateSmartRoute(
                 val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
                 val etaCal = Calendar.getInstance().apply { add(Calendar.MINUTE, durMin) }
                 var departNote = "שעת הגעה משוערת (יציאה עכשיו): ${sdf.format(etaCal.time)}"
-                if (desiredArrival.matches(Regex("^\d{1,2}:\d{2}$"))) {
+                if (desiredArrival.matches(Regex("^\\d{1,2}:\\d{2}$"))) {
                     val parts = desiredArrival.split(":")
                     val depCal = Calendar.getInstance().apply {
                         set(Calendar.HOUR_OF_DAY, parts[0].toInt())

@@ -109,7 +109,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             arr.put(org.json.JSONObject().put("role", m.role.name).put("text", m.text))
         }
         memoryManager.saveGeminiSession(currentSessionId, firstUser, arr.toString())
-    }.asStateFlow()
+    }
 
     private val _pendingConfirmation = MutableStateFlow<PendingToolConfirmation?>(null)
     val pendingConfirmation: StateFlow<PendingToolConfirmation?> = _pendingConfirmation.asStateFlow()
@@ -1270,10 +1270,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 return com.aiassistant.device.tools.InternalMusicPlayer.next(getApplication())
             }
             q in listOf("עצור מוזיקה", "עצור שיר", "הפסק מוזיקה", "תעצור את השיר") -> {
-                return com.aiassistant.device.tools.InternalMusicPlayer.pause(context)
+                return com.aiassistant.device.tools.InternalMusicPlayer.pause(getApplication())
             }
             q in listOf("המשך מוזיקה", "תמשיך את השיר", "הפעל מוזיקה") -> {
-                return com.aiassistant.device.tools.InternalMusicPlayer.resume(context)
+                return com.aiassistant.device.tools.InternalMusicPlayer.resume(getApplication())
             }
             q in listOf("איפה אני", "מה המיקום שלי", "מיקום") -> {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
