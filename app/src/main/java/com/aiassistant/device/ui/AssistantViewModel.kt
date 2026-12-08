@@ -63,7 +63,53 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     val dictationText: StateFlow<String> = _dictationText.asStateFlow()
 
     private val _handsFreeMode = MutableStateFlow(false)
-    val handsFreeMode: StateFlow<Boolean> = _handsFreeMode.asStateFlow()
+    val handsFreeMode: StateFlow<Boolean> = _handsFreeMode
+
+    private val _chatMode = MutableStateFlow(0)
+    val chatMode: StateFlow<Int> = _chatMode
+    private var currentSessionId: String = java.util.UUID.randomUUID().toString()
+
+    fun setChatMode(mode: Int) {
+        _chatMode.value = mode
+        if (mode == 2 && !_handsFreeMode.value) {
+            toggleHandsFreeMode()
+        } else if (mode != 2 && _handsFreeMode.value) {
+            toggleHandsFreeMode()
+        }
+    }
+
+    fun startNewChat() {
+        persistCurrentSession()
+        currentSessionId = java.util.UUID.randomUUID().toString()
+        clearChat()
+    }
+
+    fun getRecentChatSessions(): List<Triple<String, String, String>> = memoryManager.listGeminiSessions()
+
+    fun loadChatSession(sessionId: String) {
+        persistCurrentSession()
+        currentSessionId = sessionId
+        val raw = memoryManager.loadGeminiSession(sessionId)
+        val arr = try { org.json.JSONArray(raw) } catch (_: Throwable) { org.json.JSONArray() }
+        val loaded = mutableListOf<ChatMessage>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val r = if (o.optString("role") == "USER") MessageRole.USER else MessageRole.ASSISTANT
+            loaded.add(ChatMessage(role = r, text = o.optString("text")))
+        }
+        if (loaded.isNotEmpty()) _messages.value = loaded
+    }
+
+    private fun persistCurrentSession() {
+        val msgs = _messages.value.filter { it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT }
+        if (msgs.size < 2) return
+        val firstUser = msgs.firstOrNull { it.role == MessageRole.USER }?.text ?: "שיחה"
+        val arr = org.json.JSONArray()
+        msgs.forEach { m ->
+            arr.put(org.json.JSONObject().put("role", m.role.name).put("text", m.text))
+        }
+        memoryManager.saveGeminiSession(currentSessionId, firstUser, arr.toString())
+    }.asStateFlow()
 
     private val _pendingConfirmation = MutableStateFlow<PendingToolConfirmation?>(null)
     val pendingConfirmation: StateFlow<PendingToolConfirmation?> = _pendingConfirmation.asStateFlow()
@@ -505,7 +551,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         val specialistHint = detectSpecialistAppContext(trimmed)
-        val isTaskMode = isMultiStepTaskRequest(trimmed)
+        val isTaskMode = (_chatMode.value == 1) || isMultiStepTaskRequest(trimmed)
         val chosenModel = if (isTaskMode) prefs.seniorAdvisorModel else prefs.modelName
         val effectivePrompt = if (specialistHint != null) "$specialistHint\n${prefs.systemPrompt}" else prefs.systemPrompt
         val chosenMaxSteps = if (isTaskMode) 25 else 6
@@ -554,6 +600,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = clean)
             if (prefs.autoSpeakResponses || spokenInput || _handsFreeMode.value) {
                 val spokenDone = CompletableDeferred<Unit>()
+                persistCurrentSession()
                 voiceManager.speak(clean) { spokenDone.complete(Unit) }
                 spokenDone.await()
             }
@@ -637,7 +684,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             "טיקטוק" to "TikTok", "tiktok" to "TikTok",
             "אינסטגרם" to "Instagram", "instagram" to "Instagram",
             "טרמוקס" to "Termux", "termux" to "Termux",
-            "ג'ימני" to "Gemini", "גימני" to "Gemini", "gemini" to "Gemini",
             "צ'אט" to "Chat", "גוגל צ'אט" to "Chat", "גוגל צאט" to "Chat",
             "קבצים" to "Files by Google", "מנהל קבצים" to "Files by Google",
             "חנות" to "Google Play", "גוגל פליי" to "Google Play", "play store" to "Google Play",
@@ -978,7 +1024,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 kotlinx.coroutines.delay(500)
                                 com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform("YouTube")
                             }
-                            "Google" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.google.com/search?q=$enc"))
+                            "Google" -> {
+                                val webRes = toolRegistry.executeTool("web_search", org.json.JSONObject().put("query", searchQuery))
+                                _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = webRes.json.optString("summary", webRes.json.toString().take(900)))
+                            }
                             "Maps" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "geo:0,0?q=$enc"))
                             "Google Play" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "market://search?q=$enc"))
                             else -> {
@@ -1203,42 +1252,47 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 setScreenOffBackgroundService(true)
                 "הפעלתי האזנה רציפה ברקע, אדוני."
             }
-            q.contains("תדליק לי שיר") || q.contains("תדליק שיר") || q.contains("הדלק שיר") || q.contains("שים לי שיר") || q.contains("שים שיר") || q.contains("תפעיל מוזיקה") || q.contains("תדליק מוזיקה") -> {
+            q.contains("תדליק לי שיר") || q.contains("תדליק שיר") || q.contains("הדלק שיר") || q.contains("שים לי שיר") || q.contains("שים שיר") || q.contains("תפעיל מוזיקה") || q.contains("תדליק מוזיקה") || q.startsWith("נגן את ") || q.startsWith("תנגן ") -> {
+                val songFilter = q
+                    .replace("תדליק לי שיר", "")
+                    .replace("תדליק שיר", "")
+                    .replace("הדלק שיר", "")
+                    .replace("שים לי שיר", "")
+                    .replace("שים שיר", "")
+                    .replace("תפעיל מוזיקה", "")
+                    .replace("תדליק מוזיקה", "")
+                    .replace("נגן את ", "")
+                    .replace("תנגן ", "")
+                    .trim()
+                return com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(getApplication(), songFilter)
+            }
+            q in listOf("שיר הבא", "דלג שיר", "תעביר שיר", "הבא") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.next(getApplication())
+            }
+            q in listOf("עצור מוזיקה", "עצור שיר", "הפסק מוזיקה", "תעצור את השיר") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.pause(context)
+            }
+            q in listOf("המשך מוזיקה", "תמשיך את השיר", "הפעל מוזיקה") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.resume(context)
+            }
+            q in listOf("איפה אני", "מה המיקום שלי", "מיקום") -> {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    val launcher = com.aiassistant.device.tools.AppLauncherTool(getApplication())
-                    val r = launcher.launchApp("DDMusic")
-                    if (r.has("error")) launcher.launchApp("נגן מוזיקה")
-                    val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
-                    if (acc != null) {
-                        val shuffleLabels = listOf("ערבוב", "עירבוב", "ערבב", "אקראי", "הפעלה אקראית", "הפעל בסדר אקראי", "הפעל הכול", "Shuffle all", "Shuffle")
-                        for (attempt in 0 until 80) {
-                            kotlinx.coroutines.delay(280)
-                            val activePkg = acc.getActivePackage()
-                            if (activePkg.contains("bard") || activePkg.contains("termux") || activePkg.contains("settings")) break
-                            // If ad redirected to Google Play Store install sheet, press Back immediately!
-                            if (activePkg.contains("vending") || activePkg.contains("chrome")) {
-                                acc.performGlobal("back")
-                                kotlinx.coroutines.delay(300)
-                                continue
-                            }
-                            acc.forceSkipAdNow()
-                            if (attempt > 4 && attempt % 5 == 0) {
-                                if (!acc.clickSmallTopCornerButton()) {
-                                    acc.tapCornerAdClose()
-                                }
-                            }
-                            var clicked = false
-                            for (lbl in shuffleLabels) {
-                                if (!acc.clickNodeByText(lbl).has("error")) {
-                                    clicked = true
-                                    break
-                                }
-                            }
-                            if (clicked) break
-                        }
-                    }
+                    val locRes = toolRegistry.executeTool("get_current_location", org.json.JSONObject())
+                    _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = "מיקום נוכחי: ${locRes.json}")
                 }
-                return "פותח את נגן המוזיקה ומפעיל ערבוב, אדוני."
+                return "בודק מיקום פנימית, אדוני."
+            }
+            q.startsWith("חפש קובץ ") || q.startsWith("מצא קובץ ") || q.contains("מה יש בהורדות") -> {
+                val fQuery = q.removePrefix("חפש קובץ ").removePrefix("מצא קובץ ").trim()
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val res = if (q.contains("הורדות")) {
+                        toolRegistry.executeTool("list_files", org.json.JSONObject().put("directory", "Download"))
+                    } else {
+                        toolRegistry.executeTool("search_files", org.json.JSONObject().put("query", fQuery))
+                    }
+                    _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = "קבצים שנמצאו: ${res.json.toString().take(800)}")
+                }
+                return "סורק קבצים פנימית, אדוני."
             }
             q.contains("בדוק שירים חדשים") || q.contains("שירים חדשים ביוטיוב") || q.contains("סרוק זמרים") -> {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {

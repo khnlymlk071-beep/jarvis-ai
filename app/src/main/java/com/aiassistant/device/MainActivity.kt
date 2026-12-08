@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
@@ -22,6 +23,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.aiassistant.device.ui.AppsScreen
+import com.aiassistant.device.ui.FileManagerScreen
+import com.aiassistant.device.ui.MapsTransitScreen
+import com.aiassistant.device.ui.MusicPlayerScreen
 import com.aiassistant.device.ui.AssistantViewModel
 import com.aiassistant.device.ui.ChatScreen
 import com.aiassistant.device.ui.PermissionsScreen
@@ -70,12 +75,18 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Security, contentDescription = "הרשאות") },
-                    label = { Text("הרשאות") }
+                    icon = { Icon(Icons.Default.Apps, contentDescription = "אפליקציות") },
+                    label = { Text("אפליקציות") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Default.Security, contentDescription = "הרשאות") },
+                    label = { Text("הרשאות") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = "הגדרות") },
                     label = { Text("הגדרות") }
                 )
@@ -85,8 +96,12 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
         val modifier = Modifier.padding(innerPadding)
         when (selectedTab) {
             0 -> ChatScreen(viewModel = viewModel, modifier = modifier)
-            1 -> PermissionsScreen(modifier = modifier)
-            2 -> SettingsScreen(viewModel = viewModel, modifier = modifier)
+            1 -> AppsScreen(viewModel = viewModel, onNavigateToChat = { selectedTab = 0 }, onOpenMapsHub = { selectedTab = 4 }, onOpenFileManager = { selectedTab = 5 }, onOpenMusicPlayer = { selectedTab = 6 }, modifier = modifier)
+            2 -> PermissionsScreen(modifier = modifier)
+            3 -> SettingsScreen(viewModel = viewModel, modifier = modifier)
+            4 -> MapsTransitScreen(viewModel = viewModel, onBack = { selectedTab = 1 }, modifier = modifier)
+            5 -> FileManagerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
+            6 -> MusicPlayerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
         }
     }
 }

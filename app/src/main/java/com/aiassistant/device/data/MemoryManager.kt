@@ -112,6 +112,40 @@ class MemoryManager(context: Context) {
         return false
     }
 
+    fun saveGeminiSession(sessionId: String, title: String, messagesJson: String) {
+        val cleanTitle = title.trim().take(42).ifBlank { "שיחה חדשה" }
+        val raw = chatHistoryPrefs.getString("gemini_sessions_index", "[]") ?: "[]"
+        val arr = try { org.json.JSONArray(raw) } catch (_: Throwable) { org.json.JSONArray() }
+        val filtered = org.json.JSONArray()
+        val nowStr = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+        filtered.put(JSONObject().put("id", sessionId).put("title", cleanTitle).put("time", nowStr))
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") != sessionId && filtered.length() < 20) {
+                filtered.put(o)
+            }
+        }
+        chatHistoryPrefs.edit()
+            .putString("gemini_sessions_index", filtered.toString())
+            .putString("gemini_session_$sessionId", messagesJson)
+            .apply()
+    }
+
+    fun listGeminiSessions(): List<Triple<String, String, String>> {
+        val raw = chatHistoryPrefs.getString("gemini_sessions_index", "[]") ?: "[]"
+        val arr = try { org.json.JSONArray(raw) } catch (_: Throwable) { return emptyList() }
+        val out = mutableListOf<Triple<String, String, String>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(Triple(o.optString("id"), o.optString("title"), o.optString("time")))
+        }
+        return out
+    }
+
+    fun loadGeminiSession(sessionId: String): String {
+        return chatHistoryPrefs.getString("gemini_session_$sessionId", "[]") ?: "[]"
+    }
+
     fun getChatHistoryFormatted(contact: String, limit: Int = 25): String {
         val key = "chat_" + contact.trim().lowercase().replace(" ", "_")
         val raw = chatHistoryPrefs.getString(key, "[]") ?: "[]"

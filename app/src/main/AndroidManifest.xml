@@ -51,6 +51,8 @@
     <application
         android:name=".AssistantApp"
         android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.AndroidAIAssistant"
@@ -90,6 +92,7 @@
             android:name=".service.JarvisOverlayService"
             android:exported="false" />
 
+        <receiver android:name=".tools.MusicNotificationReceiver" android:exported="false" />
         <receiver android:name=".service.DailyCouncilReceiver" android:exported="false" />
         <receiver
             android:name=".service.MorningBriefingReceiver"

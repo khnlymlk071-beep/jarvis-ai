@@ -15,8 +15,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
@@ -54,9 +56,11 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
     val isRunning by viewModel.isRunning.collectAsState()
     val isListening by viewModel.isListening.collectAsState()
     val handsFree by viewModel.handsFreeMode.collectAsState()
+    val chatMode by viewModel.chatMode.collectAsState()
     val pendingConfirmation by viewModel.pendingConfirmation.collectAsState()
     val dictation by viewModel.dictationText.collectAsState()
     var inputText by remember { mutableStateOf("") }
+    var showHistoryDialog by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(dictation) {
         if (dictation.isNotEmpty()) inputText = dictation
     }
@@ -85,6 +89,39 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
                 TextButton(onClick = { viewModel.resolveConfirmation(false) }) {
                     Text("דחה")
                 }
+            }
+        )
+    }
+
+    if (showHistoryDialog) {
+        val sessions = viewModel.getRecentChatSessions()
+        AlertDialog(
+            onDismissRequest = { showHistoryDialog = false },
+            title = { Text("שיחות אחרונות") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = {
+                        viewModel.startNewChat()
+                        showHistoryDialog = false
+                    }) {
+                        Text("+ התחל שיחה חדשה", color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (sessions.isEmpty()) {
+                        Text("אין עדיין שיחות שמורות.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        sessions.take(10).forEach { (sid, stitle, stime) ->
+                            TextButton(onClick = {
+                                viewModel.loadChatSession(sid)
+                                showHistoryDialog = false
+                            }) {
+                                Text("$stitle ($stime)", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHistoryDialog = false }) { Text("סגור") }
             }
         )
     }
@@ -123,12 +160,37 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
                     leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
                     modifier = Modifier.padding(end = 4.dp)
                 )
-                IconButton(onClick = { viewModel.clearChat() }) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = "נקה שיחה")
+                IconButton(onClick = { showHistoryDialog = true }) {
+                    Icon(Icons.Default.History, contentDescription = "שיחות אחרונות")
+                }
+                IconButton(onClick = { viewModel.startNewChat() }) {
+                    Icon(Icons.Default.AddComment, contentDescription = "שיחה חדשה")
                 }
             }
         )
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = chatMode == 0,
+                onClick = { viewModel.setChatMode(0) },
+                label = { Text("מהיר") }
+            )
+            FilterChip(
+                selected = chatMode == 1,
+                onClick = { viewModel.setChatMode(1) },
+                label = { Text("חשיבה / משימה") }
+            )
+            FilterChip(
+                selected = chatMode == 2 || handsFree,
+                onClick = { viewModel.setChatMode(if (chatMode == 2) 0 else 2) },
+                label = { Text("לייב") }
+            )
+        }
         if (isRunning) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }

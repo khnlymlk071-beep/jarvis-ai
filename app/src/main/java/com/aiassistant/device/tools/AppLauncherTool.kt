@@ -67,8 +67,6 @@ class AppLauncherTool(private val context: Context) {
         "טיקטוק" to "com.zhiliaoapp.musically",
         "google" to "com.google.android.googlequicksearchbox",
         "גוגל" to "com.google.android.googlequicksearchbox",
-        "gemini" to "com.google.android.apps.bard",
-        "ג'ימני" to "com.google.android.apps.bard",
         "files by google" to "com.google.android.apps.nbu.files",
         "קבצים" to "com.google.android.apps.nbu.files",
         "google play" to "com.android.vending",
