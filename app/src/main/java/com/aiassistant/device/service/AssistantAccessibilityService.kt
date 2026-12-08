@@ -177,6 +177,27 @@ class AssistantAccessibilityService : AccessibilityService() {
         return rect.centerY() > resources.displayMetrics.heightPixels * 0.42f
     }
 
+    fun tapNextToBottomBox() {
+        val root = rootInActiveWindow ?: return
+        val bottom = findLastEditable(root) ?: return
+        val rect = Rect()
+        bottom.getBoundsInScreen(rect)
+        val w = resources.displayMetrics.widthPixels
+        // In RTL Hebrew chat, Send icon is to the left of the edit box; in LTR, to the right
+        val targetX = if (rect.left > 80) (rect.left - 55f) else (w - 65f)
+        tapAt(targetX, rect.centerY().toFloat())
+    }
+
+    fun submitTopSearchFallback() {
+        val root = rootInActiveWindow ?: return
+        val topEdit = findFirstEditable(root) ?: return
+        val rect = Rect()
+        topEdit.getBoundsInScreen(rect)
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        // Tap first autocomplete suggestion right below the search bar
+        tapAt(w * 0.50f, (rect.bottom + 85).toFloat())
+    }
+
     fun tapNodeByText(query: String): JSONObject {
         val root = rootInActiveWindow
             ?: return JSONObject().put("error", "No active window.")

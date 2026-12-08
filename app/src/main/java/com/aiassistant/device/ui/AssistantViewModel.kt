@@ -328,7 +328,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 override fun onEndOfSpeech() {
                     if (lastPartial.isNotBlank()) {
                         viewModelScope.launch {
-                            delay(300)
+                            delay(100)
                             if (!finalized && lastPartial.isNotBlank()) finalizeSpoken(lastPartial)
                         }
                     }
@@ -341,10 +341,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         _dictationText.value = partial
                         silenceJob?.cancel()
                         silenceJob = viewModelScope.launch {
-                            delay(600)
+                            delay(450)
                             if (!finalized && lastPartial.isNotBlank()) {
-                                try { sr.stopListening() } catch (_: Throwable) {}
-                                delay(180)
                                 finalizeSpoken(lastPartial)
                             }
                         }
@@ -651,10 +649,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             .replace(" tiktok", " ")
             .replace(rxWhitespace, " ")
             .trim()
-        if ((normalizedSendInput.startsWith("שלח הודעה ל") || normalizedSendInput.startsWith("תשלח הודעה ל") || normalizedSendInput.startsWith("שלח ל") || normalizedSendInput.startsWith("תשלח ל")) && !normalizedSendInput.contains("sms") && !normalizedSendInput.contains("סמס") && !normalizedSendInput.contains("מייל")) {
-            val rest = normalizedSendInput
+        val cleanSendHead = normalizedSendInput.removePrefix("אני רוצה ").removePrefix("אפשר ").removePrefix("בבקשה ").trim()
+        if ((cleanSendHead.startsWith("לשלוח הודעה ל") || cleanSendHead.startsWith("שלח הודעה ל") || cleanSendHead.startsWith("תשלח הודעה ל") || cleanSendHead.startsWith("לשלוח ל") || cleanSendHead.startsWith("שלח ל") || cleanSendHead.startsWith("תשלח ל")) && !cleanSendHead.contains("sms") && !cleanSendHead.contains("סמס") && !cleanSendHead.contains("מייל")) {
+            val rest = cleanSendHead
+                .removePrefix("לשלוח הודעה ל")
                 .removePrefix("תשלח הודעה ל")
                 .removePrefix("שלח הודעה ל")
+                .removePrefix("לשלוח ל")
                 .removePrefix("תשלח ל")
                 .removePrefix("שלח ל")
                 .trim()
@@ -781,8 +782,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 }
                                 if (!sentOk) {
                                     for (lbl in sendLabels) {
-                                        if (!acc.tapNodeByText(lbl).has("error")) break
+                                        if (!acc.tapNodeByText(lbl).has("error")) {
+                                            sentOk = true
+                                            break
+                                        }
                                     }
+                                }
+                                if (!sentOk) {
+                                    acc.tapNextToBottomBox()
                                 }
                             }
                         }
@@ -863,8 +870,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                                 !acc.clickNodeByText("חיפוש").has("error") ||
                                                 !acc.clickNodeByText("Search").has("error")
                                             if (!btnOk && mappedApp == "TikTok") {
-                                                // Tap Gboard bottom-right Search/Enter key
                                                 acc.tapAt(acc.getScreenWidth() * 0.91f, acc.getScreenHeight() * 0.92f)
+                                                kotlinx.coroutines.delay(180)
+                                                acc.submitTopSearchFallback()
                                             }
                                             break
                                         }
@@ -951,8 +959,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                                 !acc.clickNodeByText("חיפוש").has("error") ||
                                                 !acc.clickNodeByText("Search").has("error")
                                             if (!btnOk && mappedApp == "TikTok") {
-                                                // Tap Gboard bottom-right Search/Enter key
                                                 acc.tapAt(acc.getScreenWidth() * 0.91f, acc.getScreenHeight() * 0.92f)
+                                                kotlinx.coroutines.delay(180)
+                                                acc.submitTopSearchFallback()
                                             }
                                             break
                                         }
@@ -1033,16 +1042,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             return voiceManager.randomWakeAck(prefs.assistantName)
         }
         return when {
-            q.contains("להוריד שיר") || q.contains("תוריד שיר") || q.contains("תוריד לי את השיר") || q.contains("הורד את השיר") || q.contains("העבר מיוטיוב לגוגל") || q.contains("העתק קישור מיוטיוב") -> {
+            ((q.contains("להוריד") || q.contains("תוריד") || q.contains("הורד")) && q.contains("שיר")) || q.contains("העבר מיוטיוב לגוגל") || q.contains("העתק קישור מיוטיוב") -> {
                 val songQuery = q
-                    .replace("אני רוצה להוריד שיר", "")
-                    .replace("תוריד לי את השיר", "")
-                    .replace("להוריד שיר", "")
-                    .replace("תוריד שיר", "")
-                    .replace("הורד את השיר", "")
+                    .replace("אני רוצה", "")
+                    .replace("אפשר", "")
+                    .replace("תוריד לי", "")
+                    .replace("להוריד", "")
+                    .replace("תוריד", "")
+                    .replace("הורד", "")
+                    .replace("את השיר", "")
+                    .replace("שיר", "")
                     .replace("העבר מיוטיוב לגוגל", "")
                     .replace("העתק קישור מיוטיוב", "")
-                    .replace("את השיר", "")
                     .trim()
                 if (songQuery.isNotBlank()) {
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
