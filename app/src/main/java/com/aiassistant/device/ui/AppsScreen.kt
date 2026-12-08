@@ -129,66 +129,6 @@ fun AppsScreen(
                 }
             }
 
-            // 2. Internal Chat Mirror Card
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Chat, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        Spacer(Modifier.width(8.dp))
-                        Text("צ'אט פנימי מהיר (שליחה שקטה)", style = MaterialTheme.typography.titleMedium)
-                    }
-                    if (recentNotifs.isNotEmpty()) {
-                        recentNotifs.forEach { (sender, msg) ->
-                            FilledTonalButton(
-                                onClick = { chatTarget = sender },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("$sender: ${msg.take(36)}", maxLines = 1)
-                            }
-                        }
-                    } else {
-                        Text("הודעות נכנסות מחברים יופיעו כאן אוטומטית.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    OutlinedTextField(
-                        value = chatTarget,
-                        onValueChange = { chatTarget = it },
-                        label = { Text("שם איש קשר (למשל רז)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = chatMessage,
-                            onValueChange = { chatMessage = it },
-                            label = { Text("הודעה") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(onClick = {
-                            if (chatTarget.isNotBlank() && chatMessage.isNotBlank()) {
-                                val res = AssistantNotificationListenerService.replyToNotification(context, chatTarget, chatMessage)
-                                if (!res.has("error")) {
-                                    chatStatus = "נשלח בשקט ל-$chatTarget!"
-                                    chatMessage = ""
-                                } else {
-                                    viewModel.sendMessage("שלח ל$chatTarget $chatMessage")
-                                    chatStatus = "שולח ל-$chatTarget..."
-                                    chatMessage = ""
-                                }
-                            }
-                        }) {
-                            Icon(Icons.Default.Send, contentDescription = "שלח")
-                        }
-                    }
-                    if (chatStatus.isNotBlank()) {
-                        Text(chatStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
-
             // 3. Built-in & External Specialist App Tiles
             Text("אפליקציות וכלים", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {

@@ -915,11 +915,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         val enc = java.net.URLEncoder.encode(searchQuery, "UTF-8")
                         when (mappedApp) {
-                            "YouTube" -> {
-                                toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
-                                kotlinx.coroutines.delay(500)
-                                com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform("YouTube")
-                            }
+                            "YouTube" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
                             "Maps" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "geo:0,0?q=$enc"))
                             "Google Play" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "market://search?q=$enc"))
                             else -> {
@@ -931,11 +927,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                             if (acc.getActivePackage().contains("musically") || acc.getActivePackage().contains("trill")) break
                                             kotlinx.coroutines.delay(150)
                                         }
-                                        acc.moveCurrentAppToFreeform("TikTok")
-                                        kotlinx.coroutines.delay(150)
+                                        kotlinx.coroutines.delay(250)
                                     } else {
-                                        kotlinx.coroutines.delay(350)
-                                        acc.moveCurrentAppToFreeform(mappedApp)
+                                        kotlinx.coroutines.delay(500)
                                     }
                                     var searchOpened = acc.hasEditableField()
                                     if (!searchOpened) {
@@ -1019,11 +1013,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         val enc = java.net.URLEncoder.encode(searchQuery, "UTF-8")
                         when (mappedApp) {
-                            "YouTube" -> {
-                                toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
-                                kotlinx.coroutines.delay(500)
-                                com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform("YouTube")
-                            }
+                            "YouTube" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
                             "Google" -> {
                                 val webRes = toolRegistry.executeTool("web_search", org.json.JSONObject().put("query", searchQuery))
                                 _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = webRes.json.optString("summary", webRes.json.toString().take(900)))
@@ -1039,11 +1029,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                             if (acc.getActivePackage().contains("musically") || acc.getActivePackage().contains("trill")) break
                                             kotlinx.coroutines.delay(150)
                                         }
-                                        acc.moveCurrentAppToFreeform("TikTok")
-                                        kotlinx.coroutines.delay(150)
+                                        kotlinx.coroutines.delay(250)
                                     } else {
-                                        kotlinx.coroutines.delay(350)
-                                        acc.moveCurrentAppToFreeform(mappedApp)
+                                        kotlinx.coroutines.delay(500)
                                     }
                                     var searchOpened = acc.hasEditableField()
                                     if (!searchOpened) {
@@ -1109,12 +1097,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             if (mapped.isNotBlank()) {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mapped))
-                    if (mapped != "Settings") {
-                        kotlinx.coroutines.delay(300)
-                        com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform(mapped)
+                    if (mapped == "Chat") {
+                        kotlinx.coroutines.delay(450)
+                        com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform("Chat")
                     }
                 }
-                return "פותח את $mapped בחלונית, אדוני."
+                return "פותח את $mapped, אדוני."
             }
         }
         val learnedPlaybook = memoryManager.findPlaybook(input)
@@ -1274,6 +1262,61 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
             q in listOf("המשך מוזיקה", "תמשיך את השיר", "הפעל מוזיקה") -> {
                 return com.aiassistant.device.tools.InternalMusicPlayer.resume(getApplication())
+            }
+            q.contains("כמה זמן יקח לי ל") || q.contains("כמה זמן נסיעה ל") || q.contains("זמן נסיעה ל") || q.contains("איך מגיעים ל") -> {
+                val dest = q
+                    .replace("כמה זמן יקח לי ל", "")
+                    .replace("כמה זמן נסיעה ל", "")
+                    .replace("זמן נסיעה ל", "")
+                    .replace("איך מגיעים ל", "")
+                    .trim()
+                if (dest.isNotBlank()) {
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val lm = getApplication<Application>().getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+                        @Suppress("MissingPermission")
+                        val loc = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+                            ?: lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+                        val lat1 = loc?.latitude ?: 31.7857
+                        val lon1 = loc?.longitude ?: 35.2124
+                        val client = okhttp3.OkHttpClient()
+                        val enc = java.net.URLEncoder.encode("$dest ישראל", "UTF-8")
+                        val geoReq = okhttp3.Request.Builder()
+                            .url("https://nominatim.openstreetmap.org/search?q=$enc&format=json&limit=1")
+                            .header("User-Agent", "JarvisAndroidAssistant/1.0")
+                            .build()
+                        val geoBody = try { client.newCall(geoReq).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" } } catch (_: Throwable) { "" }
+                        val geoArr = try { org.json.JSONArray(geoBody) } catch (_: Throwable) { org.json.JSONArray() }
+                        val replyMsg = if (geoArr.length() > 0) {
+                            val o = geoArr.getJSONObject(0)
+                            val lat2 = o.getDouble("lat")
+                            val lon2 = o.getDouble("lon")
+                            val rUrl = "https://router.project-osrm.org/route/v1/driving/$lon1,$lat1;$lon2,$lat2?overview=false"
+                            val rBody = try { client.newCall(okhttp3.Request.Builder().url(rUrl).build()).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" } } catch (_: Throwable) { "" }
+                            val route = try { org.json.JSONObject(rBody).optJSONArray("routes")?.optJSONObject(0) } catch (_: Throwable) { null }
+                            if (route != null) {
+                                val km = "%.1f".format(route.getDouble("distance") / 1000.0)
+                                val min = kotlin.math.max(1, (route.getDouble("duration") / 60.0).toInt())
+                                "מהמיקום הנוכחי שלך אל $dest: מרחק $km ק\"מ, זמן נסיעה משוער כ-$min דקות."
+                            } else {
+                                "לא הצלחתי לחשב מסלול ל-$dest כרגע."
+                            }
+                        } else {
+                            "לא הצלחתי לאתר את היעד '$dest'."
+                        }
+                        _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = replyMsg)
+                        if (prefs.autoSpeakResponses) voiceManager.speak(replyMsg)
+                    }
+                    return "מחשב זמן נסיעה מהמיקום שלך אל $dest, אדוני."
+                }
+                "לאן לחשב זמן נסיעה, אדוני?"
+            }
+            q.startsWith("מחק קובץ ") || q.startsWith("תמחק קובץ ") -> {
+                val fName = q.removePrefix("תמחק קובץ ").removePrefix("מחק קובץ ").trim()
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val res = toolRegistry.executeTool("delete_file", org.json.JSONObject().put("path_or_name", fName))
+                    _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = "תוצאת מחיקה: ${res.json}")
+                }
+                return "מטפל במחיקת '$fName' פנימית, אדוני."
             }
             q in listOf("איפה אני", "מה המיקום שלי", "מיקום") -> {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {

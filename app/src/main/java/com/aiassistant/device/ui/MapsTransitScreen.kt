@@ -73,9 +73,9 @@ fun MapsTransitScreen(
     val scope = rememberCoroutineScope()
     var innerTab by remember { mutableIntStateOf(0) }
 
-    // Default to user's GPS or Bnei Brak fallback if GPS unavailable
-    var myLat by remember { mutableStateOf(32.0840) }
-    var myLon by remember { mutableStateOf(34.8350) }
+    // Default to user's GPS or Jerusalem fallback if GPS unavailable
+    var myLat by remember { mutableStateOf(31.7857) }
+    var myLon by remember { mutableStateOf(35.2124) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     // Waze / Route state
@@ -139,7 +139,7 @@ fun MapsTransitScreen(
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         webViewClient = WebViewClient()
-                        loadDataWithBaseURL("https://tiles.openfreemap.org", build3DMapHtml(myLat, myLon), "text/html", "UTF-8", null)
+                        loadDataWithBaseURL("https://unpkg.com", build3DMapHtml(myLat, myLon), "text/html", "UTF-8", null)
                         webViewRef = this
                     }
                 },
@@ -281,14 +281,15 @@ fun MapsTransitScreen(
 private fun build3DMapHtml(lat: Double, lon: Double): String {
     return "<!DOCTYPE html><html><head>" +
         "<meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'/>" +
-        "<link href='https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.css' rel='stylesheet'/>" +
-        "<script src='https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.js'></script>" +
+        "<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'/>" +
+        "<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>" +
         "<style>body,html{margin:0;padding:0;height:100%;background:#070B14;}#map{width:100%;height:100%;}</style>" +
         "</head><body><div id='map'></div><script>" +
-        "const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[$lon,$lat],zoom:16.2,pitch:58,bearing:-15,antialias:true});" +
-        "let meMarker=new maplibregl.Marker({color:'#00E5FF'}).setLngLat([$lon,$lat]).addTo(map);" +
-        "function setCenter(newLat,newLon){map.flyTo({center:[newLon,newLat],zoom:16.2,pitch:58});meMarker.setLngLat([newLon,newLat]);}" +
-        "function showRoute(lat1,lon1,lat2,lon2){new maplibregl.Marker({color:'#FFB300'}).setLngLat([lon2,lat2]).addTo(map);const b=new maplibregl.LngLatBounds([lon1,lat1],[lon2,lat2]);map.fitBounds(b,{padding:40,pitch:45});}" +
+        "const map=L.map('map',{zoomControl:false}).setView([$lat,$lon],15);" +
+        "L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19}).addTo(map);" +
+        "let meMarker=L.circleMarker([$lat,$lon],{radius:8,color:'#00E5FF',fillColor:'#00E5FF',fillOpacity:0.9}).addTo(map);" +
+        "function setCenter(newLat,newLon){map.setView([newLat,newLon],15);meMarker.setLatLng([newLat,newLon]);}" +
+        "function showRoute(lat1,lon1,lat2,lon2){L.circleMarker([lat2,lon2],{radius:8,color:'#FFB300',fillColor:'#FFB300',fillOpacity:0.9}).addTo(map);L.polyline([[lat1,lon1],[lat2,lon2]],{color:'#00E5FF',weight:4}).addTo(map);map.fitBounds([[lat1,lon1],[lat2,lon2]],{padding:[30,30]});}" +
         "</script></body></html>"
 }
 
@@ -368,11 +369,11 @@ private suspend fun calculateSmartRoute(
 private fun fetchNearbyBusStops(lat: Double, lon: Double): String {
     return try {
         val client = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
-        val query = "[out:json];node(around:450,$lat,$lon)[highway=bus_stop];out 6;"
+        val query = "[out:json];node(around:800,$lat,$lon)[highway=bus_stop];out 6;"
         val url = "https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8")
         val body = client.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-        val elements = JSONObject(body).optJSONArray("elements") ?: return "לא נמצאו תחנות אוטובוס ברדיוס 450 מטר."
-        if (elements.length() == 0) return "לא נמצאו תחנות אוטובוס ברדיוס 450 מטר."
+        val elements = JSONObject(body).optJSONArray("elements") ?: return "לא נמצאו תחנות אוטובוס ברדיוס 800 מטר."
+        if (elements.length() == 0) return "לא נמצאו תחנות אוטובוס ברדיוס 800 מטר."
         buildString {
             for (i in 0 until kotlin.math.min(6, elements.length())) {
                 val el = elements.getJSONObject(i)

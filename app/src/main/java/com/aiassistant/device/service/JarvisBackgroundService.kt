@@ -79,18 +79,26 @@ class JarvisBackgroundService : Service() {
                     delay(450)
                     continue
                 }
-                delay(180)
-                val spokenText = listenOnceViaSpeechRecognizer()
-                if (spokenText.isNotBlank()) {
-                    val intent = Intent("com.aiassistant.device.ACTION_SPOKEN_COMMAND").apply {
-                        setPackage(packageName)
-                        putExtra("text", spokenText)
+                val wavB64 = Base64.encodeToString(voiceProfile.pcmToWavBytes(samples), Base64.NO_WRAP)
+                val res = engine.runAudioTurn(
+                    wavBase64 = wavB64,
+                    apiKey = prefs.apiKey,
+                    model = prefs.modelName,
+                    systemPrompt = "אם המשתמש אומר פקודה (פתח/שלח/חפש/מה השעה/תדליק שיר), תמלל ובצע או החזר רק את הפקודה. אם זה רעש רקע החזר [SILENT].",
+                    requireConfirmationForSensitive = false,
+                    maxSteps = 4,
+                    onToolLog = { _, _, _, _ -> },
+                    onConfirmSensitiveTool = { true }
+                )
+                res.onSuccess { reply ->
+                    val clean = reply.trim()
+                    if (clean.isNotBlank() && !clean.contains("[SILENT]")) {
+                        val done = CompletableDeferred<Unit>()
+                        voiceManager.speak(clean) { done.complete(Unit) }
+                        done.await()
                     }
-                    sendBroadcast(intent)
-                    delay(1500)
-                } else {
-                    delay(900)
                 }
+                delay(500)
             }
         }
     }
