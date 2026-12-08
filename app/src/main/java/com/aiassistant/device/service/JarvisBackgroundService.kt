@@ -69,8 +69,8 @@ class JarvisBackgroundService : Service() {
         serviceScope.launch {
             val voiceProfile = VoiceProfileManager(this@JarvisBackgroundService, prefs)
             while (isActive) {
-                if (prefs.apiKey.isBlank()) {
-                    delay(4000)
+                if (prefs.apiKey.isBlank() || isForegroundMicBusy) {
+                    delay(800)
                     continue
                 }
                 // Wait quietly with local VAD before waking SpeechRecognizer (prevents mic icon flickering)
@@ -196,6 +196,8 @@ class JarvisBackgroundService : Service() {
     companion object {
         const val CHANNEL_ID = "jarvis_bg_channel"
         const val NOTIF_ID = 4201
+        @Volatile
+        var isForegroundMicBusy: Boolean = false
     }
 }
 

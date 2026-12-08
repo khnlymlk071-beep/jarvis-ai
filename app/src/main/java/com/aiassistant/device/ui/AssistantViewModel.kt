@@ -232,6 +232,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
         liveClient?.stop()
         _isListening.value = true
+        com.aiassistant.device.service.JarvisBackgroundService.isForegroundMicBusy = true
         liveClient = GeminiLiveClient(
             prefs = prefs,
             toolRegistry = toolRegistry,
@@ -311,6 +312,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 rmsSilenceJob?.cancel()
                 activeRecognizer = null
                 _isListening.value = false
+                com.aiassistant.device.service.JarvisBackgroundService.isForegroundMicBusy = false
                 _dictationText.value = ""
                 try { sr.destroy() } catch (_: Throwable) {}
                 preWarmRecognizer()
@@ -357,7 +359,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         _dictationText.value = partial
                         silenceJob?.cancel()
                         silenceJob = viewModelScope.launch {
-                            delay(450)
+                            delay(380)
                             if (!finalized && lastPartial.isNotBlank()) {
                                 finalizeSpoken(lastPartial)
                             }
@@ -376,6 +378,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         rmsSilenceJob?.cancel()
                         activeRecognizer = null
                         _isListening.value = false
+                        com.aiassistant.device.service.JarvisBackgroundService.isForegroundMicBusy = false
                         try { sr.destroy() } catch (_: Throwable) {}
                         preWarmRecognizer()
                     }
@@ -796,14 +799,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             if (searchClicked) {
                                 kotlinx.coroutines.delay(450)
                                 acc.typeIntoFocusedOrEditable(words[0])
-                                for (attempt in 0 until 8) {
-                                    kotlinx.coroutines.delay(250)
-                                    if (words.size >= 3 && !acc.clickNodeByText("${words[0]} ${words[1]}").has("error")) {
+                                kotlinx.coroutines.delay(350)
+                                for (attempt in 0 until 10) {
+                                    kotlinx.coroutines.delay(200)
+                                    if (words.size >= 3 && (!acc.clickNodeByText("${words[0]} ${words[1]}").has("error") || !acc.tapNodeByText("${words[0]} ${words[1]}").has("error"))) {
                                         clickedName = "${words[0]} ${words[1]}"
                                         finalBody = words.drop(2).joinToString(" ")
                                         break
                                     }
-                                    if (!acc.clickNodeByText(words[0]).has("error")) {
+                                    if (!acc.clickNodeByText(words[0]).has("error") || !acc.tapNodeByText(words[0]).has("error")) {
                                         clickedName = words[0]
                                         finalBody = words.drop(1).joinToString(" ")
                                         break
@@ -870,16 +874,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             "Google Play" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "market://search?q=$enc"))
                             else -> {
                                 toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mappedApp))
-                                kotlinx.coroutines.delay(350)
-                                com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform(mappedApp)
                                 val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                                 if (acc != null) {
                                     if (mappedApp == "TikTok") {
-                                        for (wp in 0 until 16) {
+                                        for (wp in 0 until 20) {
                                             if (acc.getActivePackage().contains("musically") || acc.getActivePackage().contains("trill")) break
                                             kotlinx.coroutines.delay(150)
                                         }
-                                        kotlinx.coroutines.delay(180)
+                                        acc.moveCurrentAppToFreeform("TikTok")
+                                        kotlinx.coroutines.delay(350)
+                                    } else {
+                                        kotlinx.coroutines.delay(350)
+                                        acc.moveCurrentAppToFreeform(mappedApp)
                                     }
                                     var searchOpened = acc.hasEditableField()
                                     if (!searchOpened) {
@@ -897,13 +903,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                             searchOpened = acc.hasEditableField()
                                         }
                                         if (!searchOpened) {
-                                            val w = acc.getScreenWidth()
-                                            val h = acc.getScreenHeight()
+                                            val wb = acc.getWindowBounds()
                                             val candidates = listOf(
-                                                w * 0.09f to h * 0.075f,
-                                                w * 0.91f to h * 0.075f,
-                                                w * 0.09f to h * 0.095f,
-                                                w * 0.91f to h * 0.095f
+                                                (wb.left + wb.width() * 0.09f) to (wb.top + wb.height() * 0.075f),
+                                                (wb.left + wb.width() * 0.91f) to (wb.top + wb.height() * 0.075f),
+                                                (wb.left + wb.width() * 0.09f) to (wb.top + wb.height() * 0.11f),
+                                                (wb.left + wb.width() * 0.91f) to (wb.top + wb.height() * 0.11f)
                                             )
                                             for ((cx, cy) in candidates) {
                                                 acc.tapAt(cx, cy)
@@ -973,16 +978,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             "Google Play" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "market://search?q=$enc"))
                             else -> {
                                 toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mappedApp))
-                                kotlinx.coroutines.delay(350)
-                                com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform(mappedApp)
                                 val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                                 if (acc != null) {
                                     if (mappedApp == "TikTok") {
-                                        for (wp in 0 until 16) {
+                                        for (wp in 0 until 20) {
                                             if (acc.getActivePackage().contains("musically") || acc.getActivePackage().contains("trill")) break
                                             kotlinx.coroutines.delay(150)
                                         }
-                                        kotlinx.coroutines.delay(180)
+                                        acc.moveCurrentAppToFreeform("TikTok")
+                                        kotlinx.coroutines.delay(350)
+                                    } else {
+                                        kotlinx.coroutines.delay(350)
+                                        acc.moveCurrentAppToFreeform(mappedApp)
                                     }
                                     var searchOpened = acc.hasEditableField()
                                     if (!searchOpened) {
@@ -1000,13 +1007,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                             searchOpened = acc.hasEditableField()
                                         }
                                         if (!searchOpened) {
-                                            val w = acc.getScreenWidth()
-                                            val h = acc.getScreenHeight()
+                                            val wb = acc.getWindowBounds()
                                             val candidates = listOf(
-                                                w * 0.09f to h * 0.075f,
-                                                w * 0.91f to h * 0.075f,
-                                                w * 0.09f to h * 0.095f,
-                                                w * 0.91f to h * 0.095f
+                                                (wb.left + wb.width() * 0.09f) to (wb.top + wb.height() * 0.075f),
+                                                (wb.left + wb.width() * 0.91f) to (wb.top + wb.height() * 0.075f),
+                                                (wb.left + wb.width() * 0.09f) to (wb.top + wb.height() * 0.11f),
+                                                (wb.left + wb.width() * 0.91f) to (wb.top + wb.height() * 0.11f)
                                             )
                                             for ((cx, cy) in candidates) {
                                                 acc.tapAt(cx, cy)
@@ -1049,7 +1055,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mapped))
                     if (mapped != "Settings") {
-                        kotlinx.coroutines.delay(450)
+                        kotlinx.coroutines.delay(300)
                         com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform(mapped)
                     }
                 }
@@ -1113,7 +1119,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             return voiceManager.randomWakeAck(prefs.assistantName)
         }
         return when {
-            ((q.contains("להוריד") || q.contains("תוריד") || q.contains("הורד")) && q.contains("שיר")) || q.contains("העבר מיוטיוב לגוגל") || q.contains("העתק קישור מיוטיוב") -> {
+            ((q.contains("להוריד") || q.contains("תוריד") || q.contains("הורד")) && !q.contains("אפליקצי") && !q.contains("עדכון") && !q.contains("apk")) || q.contains("העבר מיוטיוב לגוגל") || q.contains("העתק קישור מיוטיוב") -> {
                 val songQuery = q
                     .replace("אני רוצה", "")
                     .replace("אפשר", "")
@@ -1196,8 +1202,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     val launcher = com.aiassistant.device.tools.AppLauncherTool(getApplication())
                     val r = launcher.launchApp("DDMusic")
                     if (r.has("error")) launcher.launchApp("נגן מוזיקה")
-                    kotlinx.coroutines.delay(400)
-                    com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform()
                     val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                     if (acc != null) {
                         val shuffleLabels = listOf("ערבוב", "עירבוב", "ערבב", "אקראי", "הפעלה אקראית", "הפעל בסדר אקראי", "הפעל הכול", "Shuffle all", "Shuffle")

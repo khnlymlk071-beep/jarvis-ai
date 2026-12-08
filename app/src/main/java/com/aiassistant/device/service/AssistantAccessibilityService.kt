@@ -185,18 +185,20 @@ class AssistantAccessibilityService : AccessibilityService() {
 
     fun hasBottomMessageBox(): Boolean {
         val root = rootInActiveWindow ?: return false
+        val win = getWindowBounds()
         val bottom = findLastEditable(root) ?: return false
         val rect = Rect()
         bottom.getBoundsInScreen(rect)
-        return rect.centerY() > resources.displayMetrics.heightPixels * 0.42f
+        return rect.centerY() > win.top + win.height() * 0.42f
     }
 
     fun clickBottomSendButton(): Boolean {
         val root = rootInActiveWindow ?: return false
-        val h = resources.displayMetrics.heightPixels
+        val win = getWindowBounds()
+        val minY = (win.top + win.height() * 0.62f).toInt()
         val sendLabels = listOf("שליחת הודעה", "שלח הודעה", "שליחה", "שלח", "Send message", "Send")
         for (lbl in sendLabels) {
-            val node = findBottomNodeByText(root, lbl, (h * 0.70f).toInt())
+            val node = findBottomNodeByText(root, lbl, minY)
             if (node != null) {
                 clickOrTapNode(node)
                 return true
@@ -223,35 +225,36 @@ class AssistantAccessibilityService : AccessibilityService() {
 
     fun tapNextToBottomBox() {
         val root = rootInActiveWindow ?: return
+        val win = getWindowBounds()
         val bottom = findLastEditable(root) ?: return
         val rect = Rect()
         bottom.getBoundsInScreen(rect)
-        val w = resources.displayMetrics.widthPixels.toFloat()
         val isRtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
-        // In Hebrew RTL Google Chat, Send icon is at the FAR LEFT edge (~7.5% of width), NOT right next to text (that's Emoji!)
-        val targetX = if (isRtl) (w * 0.075f) else (w * 0.925f)
+        val targetX = if (isRtl) (win.left + win.width() * 0.08f) else (win.right - win.width() * 0.08f)
         tapAt(targetX, rect.centerY().toFloat())
     }
 
     fun clickLinkBelowSearchBar(query: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val minY = (resources.displayMetrics.heightPixels * 0.22f).toInt()
-        val node = findBottomNodeByText(root, query, minY) ?: return false
+        val win = getWindowBounds()
+        val minY = (win.top + win.height() * 0.24f).toInt()
+        val node = findBottomNodeByText(root, query, minY)
+            ?: findBottomNodeByText(root, "http", minY)
+            ?: return false
         clickOrTapNode(node)
         return true
     }
 
     fun submitTopSearchFallback() {
         val root = rootInActiveWindow ?: return
+        val win = getWindowBounds()
         val topEdit = findFirstEditable(root) ?: return
         val rect = Rect()
         topEdit.getBoundsInScreen(rect)
-        val w = resources.displayMetrics.widthPixels.toFloat()
-        // Tap Search button right next to the search bar (left in RTL Hebrew, right in LTR) AND first autocomplete item
-        val btnX = if (rect.left > w * 0.12f) (rect.left - 65f) else (w - 65f)
+        val btnX = if (rect.left - win.left > win.width() * 0.12f) (rect.left - 55f) else (win.right - 55f)
         tapAt(btnX, rect.centerY().toFloat())
         Thread.sleep(150)
-        tapAt(w * 0.50f, (rect.bottom + 120).toFloat())
+        tapAt(win.centerX().toFloat(), (rect.bottom + 95).toFloat())
     }
 
     fun tapNodeByText(query: String): JSONObject {
@@ -324,7 +327,7 @@ class AssistantAccessibilityService : AccessibilityService() {
     fun moveCurrentAppToFreeform(appLabelHint: String = ""): Boolean {
         return try {
             performGlobal("recents")
-            Thread.sleep(420)
+            Thread.sleep(220)
             val w = resources.displayMetrics.widthPixels.toFloat()
             val h = resources.displayMetrics.heightPixels.toFloat()
             var menuOpened = false
@@ -336,7 +339,7 @@ class AssistantAccessibilityService : AccessibilityService() {
                     iconNode.getBoundsInScreen(r)
                     if (r.centerY() < h * 0.35f) {
                         clickOrTapNode(iconNode)
-                        Thread.sleep(300)
+                        Thread.sleep(200)
                         menuOpened = true
                     }
                 }
@@ -344,7 +347,7 @@ class AssistantAccessibilityService : AccessibilityService() {
             if (!menuOpened) {
                 // Tap the app icon at the very top of the card (~11% height)
                 tapAt(w * 0.50f, h * 0.115f)
-                Thread.sleep(300)
+                Thread.sleep(200)
             }
             if (!clickNodeByText("מצב חופשי", skipEditable = true).has("error") ||
                 !clickNodeByText("Freeform", skipEditable = true).has("error")
@@ -370,8 +373,18 @@ class AssistantAccessibilityService : AccessibilityService() {
         return JSONObject().put("status", if (dispatched) "swiped" else "failed")
     }
 
-    fun getScreenWidth(): Float = resources.displayMetrics.widthPixels.toFloat()
-    fun getScreenHeight(): Float = resources.displayMetrics.heightPixels.toFloat()
+    fun getWindowBounds(): Rect {
+        val r = Rect()
+        val root = rootInActiveWindow
+        if (root != null) {
+            root.getBoundsInScreen(r)
+            if (r.width() > 100 && r.height() > 100) return r
+        }
+        return Rect(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+    }
+
+    fun getScreenWidth(): Float = getWindowBounds().width().toFloat()
+    fun getScreenHeight(): Float = getWindowBounds().height().toFloat()
 
     fun typeIntoFocusedOrEditable(text: String, submitSearch: Boolean = false, bottomOnly: Boolean = false): JSONObject {
         val root = rootInActiveWindow
