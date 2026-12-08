@@ -849,11 +849,17 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     }
                                     if (!searchOpened && mappedApp == "TikTok") {
                                         val w = acc.getScreenWidth()
-                                        val topY = acc.getScreenHeight() * 0.068f
-                                        acc.tapAt(w * 0.09f, topY)
-                                        kotlinx.coroutines.delay(450)
-                                        if (!acc.hasEditableField()) {
-                                            acc.tapAt(w * 0.91f, topY)
+                                        val h = acc.getScreenHeight()
+                                        val candidates = listOf(
+                                            w * 0.09f to h * 0.062f,
+                                            w * 0.91f to h * 0.062f,
+                                            w * 0.09f to h * 0.082f,
+                                            w * 0.91f to h * 0.082f
+                                        )
+                                        for ((cx, cy) in candidates) {
+                                            acc.tapAt(cx, cy)
+                                            kotlinx.coroutines.delay(350)
+                                            if (acc.hasEditableField()) break
                                         }
                                     }
                                     for (w in 0 until 10) {
@@ -934,11 +940,17 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     }
                                     if (!searchOpened && mappedApp == "TikTok") {
                                         val w = acc.getScreenWidth()
-                                        val topY = acc.getScreenHeight() * 0.068f
-                                        acc.tapAt(w * 0.09f, topY)
-                                        kotlinx.coroutines.delay(450)
-                                        if (!acc.hasEditableField()) {
-                                            acc.tapAt(w * 0.91f, topY)
+                                        val h = acc.getScreenHeight()
+                                        val candidates = listOf(
+                                            w * 0.09f to h * 0.062f,
+                                            w * 0.91f to h * 0.062f,
+                                            w * 0.09f to h * 0.082f,
+                                            w * 0.91f to h * 0.082f
+                                        )
+                                        for ((cx, cy) in candidates) {
+                                            acc.tapAt(cx, cy)
+                                            kotlinx.coroutines.delay(350)
+                                            if (acc.hasEditableField()) break
                                         }
                                     }
                                     for (w in 0 until 10) {
@@ -1088,7 +1100,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             kotlinx.coroutines.delay(1500)
                             val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                             if (acc != null) {
-                                acc.clickNodeByText(site)
+                                acc.clickLinkBelowSearchBar(site)
                             }
                         }
 
@@ -1109,7 +1121,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
             q.contains("מצב חופשי") || q.contains("חלונית קטנה") -> {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform()
+                    com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform(mapped)
                 }
                 return "מעביר את האפליקציה למצב חופשי, אדוני."
             }
@@ -1126,9 +1138,16 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     if (acc != null) {
                         val shuffleLabels = listOf("ערבוב", "עירבוב", "ערבב", "אקראי", "הפעלה אקראית", "הפעל בסדר אקראי", "הפעל הכול", "Shuffle all", "Shuffle")
                         for (attempt in 0 until 80) {
-                            kotlinx.coroutines.delay(300)
+                            kotlinx.coroutines.delay(280)
+                            val activePkg = acc.getActivePackage()
+                            // If ad redirected to Google Play Store install sheet, press Back immediately!
+                            if (activePkg.contains("vending") || activePkg.contains("chrome")) {
+                                acc.performGlobal("back")
+                                kotlinx.coroutines.delay(300)
+                                continue
+                            }
                             acc.forceSkipAdNow()
-                            if (attempt == 15 || attempt == 30 || attempt == 45) {
+                            if (attempt > 6 && attempt % 8 == 0) {
                                 acc.tapCornerAdClose()
                             }
                             var clicked = false

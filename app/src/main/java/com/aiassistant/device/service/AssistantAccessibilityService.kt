@@ -220,10 +220,19 @@ class AssistantAccessibilityService : AccessibilityService() {
         val bottom = findLastEditable(root) ?: return
         val rect = Rect()
         bottom.getBoundsInScreen(rect)
+        val w = resources.displayMetrics.widthPixels.toFloat()
         val isRtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
-        // In Hebrew RTL, Send icon is ALWAYS on the left side (never tap the right-side Emoji button!)
-        val targetX = if (isRtl) kotlin.math.max(48f, rect.left - 60f) else kotlin.math.min(resources.displayMetrics.widthPixels - 48f, rect.right + 60f)
+        // In Hebrew RTL Google Chat, Send icon is at the FAR LEFT edge (~7.5% of width), NOT right next to text (that's Emoji!)
+        val targetX = if (isRtl) (w * 0.075f) else (w * 0.925f)
         tapAt(targetX, rect.centerY().toFloat())
+    }
+
+    fun clickLinkBelowSearchBar(query: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val minY = (resources.displayMetrics.heightPixels * 0.22f).toInt()
+        val node = findBottomNodeByText(root, query, minY) ?: return false
+        clickOrTapNode(node)
+        return true
     }
 
     fun submitTopSearchFallback() {
@@ -306,23 +315,37 @@ class AssistantAccessibilityService : AccessibilityService() {
         return JSONObject().put("status", if (dispatched) "long_pressed" else "failed")
     }
 
-    fun moveCurrentAppToFreeform(): Boolean {
+    fun moveCurrentAppToFreeform(appLabelHint: String = ""): Boolean {
         return try {
             performGlobal("recents")
-            Thread.sleep(280)
+            Thread.sleep(420)
             val w = resources.displayMetrics.widthPixels.toFloat()
             val h = resources.displayMetrics.heightPixels.toFloat()
-            tapAt(w * 0.50f, h * 0.17f)
-            Thread.sleep(220)
-            if (clickNodeByText("מצב חופשי", skipEditable = true).has("error") &&
-                clickNodeByText("Freeform", skipEditable = true).has("error")
+            var menuOpened = false
+            if (appLabelHint.isNotBlank()) {
+                val root = rootInActiveWindow
+                val iconNode = if (root != null) findNodeByText(root, appLabelHint, skipEditable = true) else null
+                if (iconNode != null) {
+                    val r = Rect()
+                    iconNode.getBoundsInScreen(r)
+                    if (r.centerY() < h * 0.35f) {
+                        clickOrTapNode(iconNode)
+                        Thread.sleep(300)
+                        menuOpened = true
+                    }
+                }
+            }
+            if (!menuOpened) {
+                // Tap the app icon at the very top of the card (~11% height)
+                tapAt(w * 0.50f, h * 0.115f)
+                Thread.sleep(300)
+            }
+            if (!clickNodeByText("מצב חופשי", skipEditable = true).has("error") ||
+                !clickNodeByText("Freeform", skipEditable = true).has("error")
             ) {
-                longPressAt(w * 0.50f, h * 0.17f)
-                Thread.sleep(280)
-                !clickNodeByText("מצב חופשי", skipEditable = true).has("error") ||
-                    !clickNodeByText("Freeform", skipEditable = true).has("error")
-            } else {
                 true
+            } else {
+                false
             }
         } catch (_: Throwable) {
             false
