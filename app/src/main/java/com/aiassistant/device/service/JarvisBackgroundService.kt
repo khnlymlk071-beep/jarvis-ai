@@ -152,7 +152,6 @@ class JarvisBackgroundService : Service() {
         }
         return kotlinx.coroutines.withTimeoutOrNull(12_000L) { deferred.await() } ?: ""
     }
-    }
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
