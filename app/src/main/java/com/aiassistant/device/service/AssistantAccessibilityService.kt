@@ -185,14 +185,44 @@ class AssistantAccessibilityService : AccessibilityService() {
         return rect.centerY() > resources.displayMetrics.heightPixels * 0.42f
     }
 
+    fun clickBottomSendButton(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val h = resources.displayMetrics.heightPixels
+        val sendLabels = listOf("שליחת הודעה", "שלח הודעה", "שליחה", "שלח", "Send message", "Send")
+        for (lbl in sendLabels) {
+            val node = findBottomNodeByText(root, lbl, (h * 0.70f).toInt())
+            if (node != null) {
+                clickOrTapNode(node)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun findBottomNodeByText(node: AccessibilityNodeInfo, query: String, minY: Int): AccessibilityNodeInfo? {
+        if (!node.isEditable) {
+            val text = node.text?.toString().orEmpty()
+            val desc = node.contentDescription?.toString().orEmpty()
+            if (text.contains(query, ignoreCase = true) || desc.contains(query, ignoreCase = true)) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (r.centerY() >= minY) return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { c -> findBottomNodeByText(c, query, minY)?.let { return it } }
+        }
+        return null
+    }
+
     fun tapNextToBottomBox() {
         val root = rootInActiveWindow ?: return
         val bottom = findLastEditable(root) ?: return
         val rect = Rect()
         bottom.getBoundsInScreen(rect)
-        val w = resources.displayMetrics.widthPixels
-        // In RTL Hebrew chat, Send icon is to the left of the edit box; in LTR, to the right
-        val targetX = if (rect.left > 80) (rect.left - 55f) else (w - 65f)
+        val isRtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+        // In Hebrew RTL, Send icon is ALWAYS on the left side (never tap the right-side Emoji button!)
+        val targetX = if (isRtl) kotlin.math.max(48f, rect.left - 60f) else kotlin.math.min(resources.displayMetrics.widthPixels - 48f, rect.right + 60f)
         tapAt(targetX, rect.centerY().toFloat())
     }
 
@@ -279,16 +309,16 @@ class AssistantAccessibilityService : AccessibilityService() {
     fun moveCurrentAppToFreeform(): Boolean {
         return try {
             performGlobal("recents")
-            Thread.sleep(500)
+            Thread.sleep(280)
             val w = resources.displayMetrics.widthPixels.toFloat()
             val h = resources.displayMetrics.heightPixels.toFloat()
             tapAt(w * 0.50f, h * 0.17f)
-            Thread.sleep(400)
+            Thread.sleep(220)
             if (clickNodeByText("מצב חופשי", skipEditable = true).has("error") &&
                 clickNodeByText("Freeform", skipEditable = true).has("error")
             ) {
                 longPressAt(w * 0.50f, h * 0.17f)
-                Thread.sleep(450)
+                Thread.sleep(280)
                 !clickNodeByText("מצב חופשי", skipEditable = true).has("error") ||
                     !clickNodeByText("Freeform", skipEditable = true).has("error")
             } else {

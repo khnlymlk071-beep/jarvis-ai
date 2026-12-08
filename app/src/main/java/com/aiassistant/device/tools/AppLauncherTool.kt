@@ -118,7 +118,7 @@ class AppLauncherTool(private val context: Context) {
             return JSONObject().put("error", "App not found: $appNameOrPackage")
         }
 
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             val opts = android.app.ActivityOptions.makeBasic()
             val w = context.resources.displayMetrics.widthPixels
@@ -139,7 +139,7 @@ class AppLauncherTool(private val context: Context) {
         val pm = context.packageManager
         val pkg = resolvePackageName(appNameOrPackage) ?: return launchApp(appNameOrPackage)
         val launchIntent = pm.getLaunchIntentForPackage(pkg) ?: return launchApp(appNameOrPackage)
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             val opts = android.app.ActivityOptions.makeBasic()
             val w = context.resources.displayMetrics.widthPixels

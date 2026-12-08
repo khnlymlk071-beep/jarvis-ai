@@ -67,9 +67,16 @@ class JarvisBackgroundService : Service() {
         val voiceProfile = VoiceProfileManager(this, prefs)
 
         serviceScope.launch {
+            val voiceProfile = VoiceProfileManager(this@JarvisBackgroundService, prefs)
             while (isActive) {
                 if (prefs.apiKey.isBlank()) {
                     delay(4000)
+                    continue
+                }
+                // Wait quietly with local VAD before waking SpeechRecognizer (prevents mic icon flickering)
+                val samples = try { voiceProfile.recordUtteranceWithVad() } catch (_: Throwable) { null }
+                if (samples == null) {
+                    delay(600)
                     continue
                 }
                 val spokenText = listenOnceViaSpeechRecognizer()
@@ -79,9 +86,9 @@ class JarvisBackgroundService : Service() {
                         putExtra("text", spokenText)
                     }
                     sendBroadcast(intent)
-                    delay(1200)
+                    delay(1500)
                 } else {
-                    delay(350)
+                    delay(900)
                 }
             }
         }

@@ -721,9 +721,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                     if (acc != null) {
                         val expectedPkg = if (isTikTokSend) "com.zhiliaoapp.musically" else "com.google.android.apps.dynamite"
-                        for (waitPkg in 0 until 14) {
+                        for (waitPkg in 0 until 20) {
                             if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
-                            kotlinx.coroutines.delay(250)
+                            kotlinx.coroutines.delay(120)
                         }
                         if (isTikTokSend) {
                             kotlinx.coroutines.delay(700)
@@ -737,8 +737,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         var clickedName: String? = null
                         var finalBody = msgBody
-                        for (attempt in 0 until 8) {
-                            kotlinx.coroutines.delay(250)
+                        for (attempt in 0 until 10) {
+                            kotlinx.coroutines.delay(140)
                             if (words.size >= 3 && !acc.clickNodeByText("${words[0]} ${words[1]}").has("error")) {
                                 clickedName = "${words[0]} ${words[1]}"
                                 finalBody = words.drop(2).joinToString(" ")
@@ -775,8 +775,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         if (clickedName != null) {
                             var readyToType = false
-                            for (w in 0 until 14) {
-                                kotlinx.coroutines.delay(250)
+                            for (w in 0 until 18) {
+                                kotlinx.coroutines.delay(140)
                                 if (acc.hasBottomMessageBox()) {
                                     readyToType = true
                                     break
@@ -789,23 +789,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 kotlinx.coroutines.delay(200)
                                 acc.typeIntoFocusedOrEditable(finalBody, submitSearch = false, bottomOnly = true)
                                 kotlinx.coroutines.delay(250)
-                                val sendLabels = listOf("שלח הודעה", "שליחה", "שלח", "Send message", "Send")
-                                var sentOk = false
-                                for (lbl in sendLabels) {
-                                    if (!acc.clickNodeByText(lbl).has("error")) {
-                                        sentOk = true
-                                        break
-                                    }
-                                }
-                                if (!sentOk) {
-                                    for (lbl in sendLabels) {
-                                        if (!acc.tapNodeByText(lbl).has("error")) {
-                                            sentOk = true
-                                            break
-                                        }
-                                    }
-                                }
-                                if (!sentOk) {
+                                if (!acc.clickBottomSendButton()) {
                                     acc.tapNextToBottomBox()
                                 }
                             }
@@ -990,8 +974,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             if (mapped.isNotBlank()) {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mapped))
+                    if (mapped != "Settings") {
+                        kotlinx.coroutines.delay(450)
+                        com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform()
+                    }
                 }
-                return "פותח את $mapped, אדוני."
+                return "פותח את $mapped בחלונית, אדוני."
             }
         }
         val learnedPlaybook = memoryManager.findPlaybook(input)
