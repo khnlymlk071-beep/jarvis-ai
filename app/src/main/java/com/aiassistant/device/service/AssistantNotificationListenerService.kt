@@ -293,14 +293,14 @@ class AssistantNotificationListenerService : NotificationListenerService() {
         }
 
         fun triageNotifications(): JSONObject {
-            val arr = getRecentNotifications(25)
+            val arr = getRecentNotifications(25).optJSONArray("notifications") ?: org.json.JSONArray()
             val urgent = org.json.JSONArray()
             val normal = org.json.JSONArray()
             val urgentApps = listOf("whatsapp", "dynamite", "gm", "messaging", "dialer", "telecom", "bank", "leumi", "hapoalim", "discount")
             val urgentWords = listOf("דחוף", "חשוב", "שיחה", "אימות", "קוד", "התראה", "אישור", "urgent", "code", "otp")
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val pkg = o.optString("package", "").lowercase()
+                val pkg = o.optString("app", "").lowercase()
                 val title = o.optString("title", "")
                 val text = o.optString("text", "")
                 val combined = "$title $text".lowercase()

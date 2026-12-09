@@ -869,9 +869,7 @@ private suspend fun calculateSmartRoute(
                     }
                     departNote = "כדי להגיע ב-${desiredArrival.trim()} — צא ב-${sdf.format(depCal.time)} (זמן נסיעה: $durMin דק')"
                 }
-                val summary = "יעד: $destQuery
-מרחק: $distKm קילומטר | זמן נסיעה משוער: $durMin דקות
-$departNote"
+                val summary = "יעד: $destQuery\nמרחק: $distKm קילומטר | זמן נסיעה משוער: $durMin דקות\n$departNote"
                 return@coroutineScope RouteOutput(summary, start, end, poly)
             }
         }
