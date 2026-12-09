@@ -362,16 +362,19 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 com.aiassistant.device.service.JarvisBackgroundService.isForegroundMicBusy = false
                 _dictationText.value = ""
                 try { sr.destroy() } catch (_: Throwable) {}
-                preWarmRecognizer()
                 if (text.isNotBlank()) sendMessage(text)
+                viewModelScope.launch {
+                    delay(120)
+                    preWarmRecognizer()
+                }
             }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 360L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 260L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 240L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 160L)
             }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -382,7 +385,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         rmsSilenceJob?.cancel()
                     } else if (hasSpoken && rmsdB < 1.8f && (rmsSilenceJob == null || rmsSilenceJob?.isActive != true)) {
                         rmsSilenceJob = viewModelScope.launch {
-                            delay(420)
+                            delay(260)
                             if (!finalized && hasSpoken) {
                                 try { sr.stopListening() } catch (_: Throwable) {}
                             }
@@ -406,7 +409,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         _dictationText.value = partial
                         silenceJob?.cancel()
                         silenceJob = viewModelScope.launch {
-                            delay(300)
+                            delay(180)
                             if (!finalized && lastPartial.isNotBlank()) {
                                 finalizeSpoken(lastPartial)
                             }
@@ -770,8 +773,36 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 .trim()
             val words = rest.split(rxWhitespace).filter { it.isNotBlank() }
             if (words.size >= 2) {
-                val targetName = if (words.size >= 3) "${words[0]} ${words[1]}" else words[0]
-                val msgBody = if (words.size >= 3) words.drop(2).joinToString(" ") else words.drop(1).joinToString(" ")
+                val twoWords = if (words.size >= 3) "${words[0]} ${words[1]}" else ""
+                val knownFromContacts2 = if (twoWords.isNotBlank()) {
+                    try {
+                        val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(twoWords).optJSONArray("contacts")
+                        arr?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
+                    } catch (_: Throwable) { null }
+                } else null
+                val knownFromContacts1 = try {
+                    val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(words[0]).optJSONArray("contacts")
+                    arr?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
+                } catch (_: Throwable) { null }
+                val knownFromNotifs1 = try {
+                    val arr = com.aiassistant.device.service.AssistantNotificationListenerService.getRecentNotifications(20).optJSONArray("notifications")
+                    var found: String? = null
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val t = arr.optJSONObject(i)?.optString("title").orEmpty()
+                            if (t.contains(words[0], ignoreCase = true)) { found = t; break }
+                        }
+                    }
+                    found
+                } catch (_: Throwable) { null }
+                val useTwoWords = knownFromContacts2 != null
+                val targetName = when {
+                    useTwoWords -> knownFromContacts2!!
+                    knownFromContacts1 != null -> knownFromContacts1
+                    knownFromNotifs1 != null -> knownFromNotifs1
+                    else -> words[0]
+                }
+                val msgBody = if (useTwoWords) words.drop(2).joinToString(" ") else words.drop(1).joinToString(" ")
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     // Tier 1: 100% Silent HTTP Webhook (no UI switch at all)
                     val webhookUrl = prefs.findWebhookForContact(targetName) ?: if (words.size >= 3) prefs.findWebhookForContact(words[0]) else null
@@ -834,14 +865,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         var finalBody = msgBody
                         for (attempt in 0 until 10) {
                             kotlinx.coroutines.delay(70)
-                            if (words.size >= 3 && !acc.clickNodeByText("${words[0]} ${words[1]}").has("error")) {
-                                clickedName = "${words[0]} ${words[1]}"
-                                finalBody = words.drop(2).joinToString(" ")
+                            if (!acc.clickNodeByText(targetName).has("error")) {
+                                clickedName = targetName
+                                finalBody = msgBody
                                 break
                             }
-                            if (!acc.clickNodeByText(words[0]).has("error")) {
+                            if (targetName != words[0] && !acc.clickNodeByText(words[0]).has("error")) {
                                 clickedName = words[0]
-                                finalBody = words.drop(1).joinToString(" ")
+                                finalBody = msgBody
                                 break
                             }
                         }
@@ -851,19 +882,19 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
                                 !acc.clickNodeByText("New chat", skipEditable = false).has("error")
                             if (searchClicked) {
-                                kotlinx.coroutines.delay(450)
-                                acc.typeIntoFocusedOrEditable(words[0])
-                                kotlinx.coroutines.delay(350)
+                                kotlinx.coroutines.delay(250)
+                                acc.typeIntoFocusedOrEditable(targetName)
+                                kotlinx.coroutines.delay(250)
                                 for (attempt in 0 until 12) {
-                                    kotlinx.coroutines.delay(180)
-                                    if (words.size >= 3 && acc.clickContactResultBelowSearch("${words[0]} ${words[1]}")) {
-                                        clickedName = "${words[0]} ${words[1]}"
-                                        finalBody = words.drop(2).joinToString(" ")
+                                    kotlinx.coroutines.delay(140)
+                                    if (acc.clickContactResultBelowSearch(targetName)) {
+                                        clickedName = targetName
+                                        finalBody = msgBody
                                         break
                                     }
-                                    if (acc.clickContactResultBelowSearch(words[0])) {
+                                    if (targetName != words[0] && acc.clickContactResultBelowSearch(words[0])) {
                                         clickedName = words[0]
-                                        finalBody = words.drop(1).joinToString(" ")
+                                        finalBody = msgBody
                                         break
                                     }
                                 }
@@ -1104,12 +1135,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             val rawTarget = q.removePrefix("פתח ").removePrefix("תפתח ").removePrefix("הפעל ").removePrefix("open ").removePrefix("את ").trim()
             val mapped = appAliases.entries.sortedByDescending { it.key.length }.firstOrNull { rawTarget.contains(it.key) }?.value ?: rawTarget
             if (mapped.isNotBlank()) {
-                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mapped))
-                    if (mapped == "Chat") {
-                        kotlinx.coroutines.delay(450)
+                if (mapped == "Chat") {
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        com.aiassistant.device.tools.AppLauncherTool(getApplication()).launchApp("Chat")
+                        kotlinx.coroutines.delay(280)
                         com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform("Chat")
                     }
+                } else {
+                    com.aiassistant.device.tools.AppLauncherTool(getApplication()).launchApp(mapped)
                 }
                 return "פותח את $mapped, אדוני."
             }
@@ -1249,27 +1282,50 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 setScreenOffBackgroundService(true)
                 "הפעלתי האזנה רציפה ברקע, אדוני."
             }
-            q.contains("תדליק לי שיר") || q.contains("תדליק שיר") || q.contains("הדלק שיר") || q.contains("שים לי שיר") || q.contains("שים שיר") || q.contains("תפעיל מוזיקה") || q.contains("תדליק מוזיקה") || q.startsWith("נגן את ") || q.startsWith("תנגן ") -> {
+            q.contains("להדליק שיר") || q.contains("להדליק לי שיר") || q.contains("תדליק לי שיר") || q.contains("תדליק שיר") || q.contains("הדלק שיר") || q.contains("תשים לי שיר") || q.contains("תשים שיר") || q.contains("שים לי שיר") || q.contains("שים שיר") || q.contains("תפעיל שיר") || q.contains("להפעיל שיר") || q.contains("תפעיל מוזיקה") || q.contains("תדליק מוזיקה") || q.contains("להדליק מוזיקה") || q.contains("תנגן שיר") || q.contains("לנגן שיר") || q.contains("תשמיע שיר") || q.contains("תערבב שירים") || q.startsWith("נגן את ") || q.startsWith("תנגן ") -> {
                 val songFilter = q
+                    .replace("להדליק לי שיר", "")
+                    .replace("להדליק שיר", "")
                     .replace("תדליק לי שיר", "")
                     .replace("תדליק שיר", "")
                     .replace("הדלק שיר", "")
+                    .replace("תשים לי שיר", "")
+                    .replace("תשים שיר", "")
                     .replace("שים לי שיר", "")
                     .replace("שים שיר", "")
+                    .replace("להפעיל שיר", "")
+                    .replace("תפעיל שיר", "")
                     .replace("תפעיל מוזיקה", "")
+                    .replace("להדליק מוזיקה", "")
                     .replace("תדליק מוזיקה", "")
+                    .replace("תנגן שיר", "")
+                    .replace("לנגן שיר", "")
+                    .replace("תשמיע שיר", "")
+                    .replace("תערבב שירים", "")
                     .replace("נגן את ", "")
                     .replace("תנגן ", "")
                     .trim()
                 return com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(getApplication(), songFilter)
             }
-            q in listOf("שיר הבא", "דלג שיר", "תעביר שיר", "הבא") -> {
+            q.contains("כבה שיר") || q.contains("תכבה שיר") || q.contains("כבה את השיר") || q.contains("תכבה את השיר") || q.contains("כבה מוזיקה") || q.contains("תכבה מוזיקה") || q.contains("סגור שיר") || q.contains("סגור מוזיקה") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.stop(getApplication())
+            }
+            q in listOf("שיר הבא", "דלג שיר", "תעביר שיר", "הבא") || q.contains("תעביר לשיר הבא") -> {
                 return com.aiassistant.device.tools.InternalMusicPlayer.next(getApplication())
             }
-            q in listOf("עצור מוזיקה", "עצור שיר", "הפסק מוזיקה", "תעצור את השיר") -> {
+            q in listOf("שיר קודם", "תחזיר שיר", "שיר אחורה", "הקודם") || q.contains("חזור לשיר הקודם") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.previous(getApplication())
+            }
+            q.contains("העבר קדימה") || q.contains("תעביר קדימה") || q.contains("דלג קדימה") || q.contains("קדימה 10") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.seekForward()
+            }
+            q.contains("תחזיר אחורה") || q.contains("החזר אחורה") || q.contains("תעביר אחורה") || q.contains("אחורה 10") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.seekBackward()
+            }
+            q.contains("עצור מוזיקה") || q.contains("עצור שיר") || q.contains("עצור את השיר") || q.contains("תעצור שיר") || q.contains("תעצור את השיר") || q.contains("הפסק מוזיקה") || q.contains("השהה שיר") || q.contains("השהה מוזיקה") -> {
                 return com.aiassistant.device.tools.InternalMusicPlayer.pause(getApplication())
             }
-            q in listOf("המשך מוזיקה", "תמשיך את השיר", "הפעל מוזיקה") -> {
+            q.contains("המשך מוזיקה") || q.contains("המשך שיר") || q.contains("תמשיך שיר") || q.contains("תמשיך את השיר") || q == "הפעל מוזיקה" -> {
                 return com.aiassistant.device.tools.InternalMusicPlayer.resume(getApplication())
             }
             q.contains("כמה זמן יקח לי ל") || q.contains("כמה זמן נסיעה ל") || q.contains("זמן נסיעה ל") || q.contains("איך מגיעים ל") -> {

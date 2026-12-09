@@ -428,10 +428,11 @@ class AssistantAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow
             ?: return JSONObject().put("error", "No active window.")
         val bottomEdit = findLastEditable(root)
+        val winBounds = getWindowBounds()
         val editable = if (bottomOnly && bottomEdit != null) {
             val r = Rect()
             bottomEdit.getBoundsInScreen(r)
-            if (r.centerY() > resources.displayMetrics.heightPixels * 0.42f) bottomEdit else null
+            if (r.centerY() > winBounds.top + winBounds.height() * 0.42f) bottomEdit else null
         } else {
             root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: bottomEdit ?: findFirstEditable(root)
         } ?: return JSONObject().put("error", "No editable input field found on screen.")

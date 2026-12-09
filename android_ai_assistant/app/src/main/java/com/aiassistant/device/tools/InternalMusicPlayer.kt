@@ -17,6 +17,9 @@ object InternalMusicPlayer {
     var isPlayingNow: Boolean = false
     var currentTrackTitle: String = "אין שיר מתנגן"
     var currentTrackArtist: String = ""
+    val isActiveFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val isPlayingFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val titleFlow = kotlinx.coroutines.flow.MutableStateFlow("אין שיר מתנגן")
 
     fun getAllTracks(context: Context): List<LocalTrack> = loadTracks(context)
 
@@ -112,6 +115,7 @@ object InternalMusicPlayer {
             if (mediaPlayer?.isPlaying == true) {
                 mediaPlayer?.pause()
                 isPlayingNow = false
+                isPlayingFlow.value = false
                 if (context != null) updateMediaNotification(context)
                 "המוזיקה הושהתה, אדוני."
             } else {
@@ -122,11 +126,56 @@ object InternalMusicPlayer {
 
     fun resume(context: Context? = null): String {
         return try {
-            mediaPlayer?.start()
+            val mp = mediaPlayer ?: return "אין שיר מושהה."
+            mp.start()
             isPlayingNow = true
+            isPlayingFlow.value = true
+            isActiveFlow.value = true
             if (context != null) updateMediaNotification(context)
             "ממשיך לנגן, אדוני."
         } catch (_: Throwable) { "אין שיר מושהה." }
+    }
+
+    fun stop(context: Context? = null): String {
+        return try {
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+            mediaPlayer = null
+            isPlayingNow = false
+            isPlayingFlow.value = false
+            isActiveFlow.value = false
+            currentTrackTitle = "אין שיר מתנגן"
+            titleFlow.value = currentTrackTitle
+            if (context != null) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                nm.cancel(7700)
+            }
+            "המוזיקה כובתה לגמרי, אדוני."
+        } catch (_: Throwable) {
+            mediaPlayer = null
+            isPlayingNow = false
+            isPlayingFlow.value = false
+            isActiveFlow.value = false
+            "המוזיקה כובתה, אדוני."
+        }
+    }
+
+    fun seekForward(ms: Int = 10_000): String {
+        return try {
+            val mp = mediaPlayer ?: return "אין שיר פעיל."
+            val target = (mp.currentPosition + ms).coerceAtMost(mp.duration.coerceAtLeast(0))
+            mp.seekTo(target)
+            "העברתי קדימה ב-${ms / 1000} שניות, אדוני."
+        } catch (_: Throwable) { "לא ניתן להעביר קדימה כרגע." }
+    }
+
+    fun seekBackward(ms: Int = 10_000): String {
+        return try {
+            val mp = mediaPlayer ?: return "אין שיר פעיל."
+            val target = (mp.currentPosition - ms).coerceAtLeast(0)
+            mp.seekTo(target)
+            "החזרתי אחורה ב-${ms / 1000} שניות, אדוני."
+        } catch (_: Throwable) { "לא ניתן להחזיר אחורה כרגע." }
     }
 
     fun updateMediaNotification(context: Context) {
@@ -154,6 +203,7 @@ object InternalMusicPlayer {
                 .addAction(android.app.Notification.Action.Builder(null, "קודם", actionPi("JARVIS_MUSIC_PREV", 701)).build())
                 .addAction(android.app.Notification.Action.Builder(null, toggleLbl, actionPi(toggleAct, 702)).build())
                 .addAction(android.app.Notification.Action.Builder(null, "הבא", actionPi("JARVIS_MUSIC_NEXT", 703)).build())
+                .addAction(android.app.Notification.Action.Builder(null, "כבה", actionPi("JARVIS_MUSIC_STOP", 704)).build())
                 .setOngoing(isPlayingNow)
                 .build()
             nm.notify(7700, notif)
@@ -184,6 +234,9 @@ object InternalMusicPlayer {
             isPlayingNow = true
             currentTrackTitle = track.title
             currentTrackArtist = track.artist
+            isActiveFlow.value = true
+            isPlayingFlow.value = true
+            titleFlow.value = track.title
             updateMediaNotification(context)
             val byArtist = if (track.artist.isNotBlank()) " של ${track.artist}" else ""
             "מנגן בערבוב פנימי (בלי פרסומות): ${track.title}$byArtist"
@@ -200,6 +253,7 @@ class MusicNotificationReceiver : android.content.BroadcastReceiver() {
             "JARVIS_MUSIC_NEXT" -> InternalMusicPlayer.next(context)
             "JARVIS_MUSIC_PAUSE" -> InternalMusicPlayer.pause(context)
             "JARVIS_MUSIC_RESUME" -> InternalMusicPlayer.resume(context)
+            "JARVIS_MUSIC_STOP" -> InternalMusicPlayer.stop(context)
         }
     }
 }

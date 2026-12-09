@@ -137,19 +137,22 @@ fun MapsTransitScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Top Interactive Dark Map (Leaflet + CartoDB with OSM fallback)
+            // Top Interactive Dark Map (100% self-contained Slippy Map, zero CDN dependency)
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
-                        setBackgroundColor(android.graphics.Color.parseColor("#070B14"))
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setBackgroundColor(android.graphics.Color.parseColor("#0B1221"))
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
+                        settings.loadsImagesAutomatically = true
                         webChromeClient = android.webkit.WebChromeClient()
                         webViewClient = WebViewClient()
-                        loadDataWithBaseURL("https://localhost/", build3DMapHtml(myLat, myLon), "text/html", "UTF-8", null)
+                        loadDataWithBaseURL("https://tile.openstreetmap.org/", build3DMapHtml(myLat, myLon), "text/html", "UTF-8", null)
                         webViewRef = this
                     }
                 },
@@ -298,22 +301,54 @@ private val mapHttpClient: OkHttpClient by lazy {
 
 private fun build3DMapHtml(lat: Double, lon: Double): String {
     return "<!DOCTYPE html><html><head>" +
-        "<meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'/>" +
-        "<link rel='stylesheet' href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'/>" +
-        "<script src='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js'></script>" +
-        "<style>body,html{margin:0;padding:0;height:100%;background:#070B14;color:#00E5FF;font-family:sans-serif;}#map{width:100%;height:100%;}.dark-tiles{filter:invert(92%) hue-rotate(180deg) brightness(95%) contrast(90%);}#status{position:absolute;top:8px;right:8px;z-index:999;background:rgba(7,11,20,0.8);padding:4px 8px;border-radius:8px;font-size:11px;display:none;}</style>" +
-        "</head><body><div id='status'></div><div id='map'></div><script>" +
-        "function initMap(){if(typeof L==='undefined'){var s=document.getElementById('status');s.style.display='block';s.innerText='טוען מפה... (" + lat + "," + lon + ")';return;}" +
-        "window.map=L.map('map',{zoomControl:false}).setView([$lat,$lon],15);" +
-        "var darkLayer=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd'});" +
-        "var osmFallback=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,className:'dark-tiles'});" +
-        "var switched=false;darkLayer.on('tileerror',function(){if(!switched){switched=true;map.removeLayer(darkLayer);osmFallback.addTo(map);}});" +
-        "darkLayer.addTo(map);" +
-        "window.meMarker=L.circleMarker([$lat,$lon],{radius:8,color:'#00E5FF',fillColor:'#00E5FF',fillOpacity:0.9}).addTo(map);" +
+        "<meta name='viewport' content='width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no'/>" +
+        "<style>" +
+        "html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0B1221;font-family:sans-serif;}" +
+        "#wrap{position:relative;width:100%;height:100%;background:radial-gradient(circle,#111D35 0%,#070B14 100%);overflow:hidden;touch-action:none;}" +
+        "#tiles{position:absolute;left:0;top:0;width:100%;height:100%;filter:invert(92%) hue-rotate(180deg) brightness(95%) contrast(92%);}" +
+        ".tile{position:absolute;width:256px;height:256px;pointer-events:none;user-select:none;}" +
+        "#overlay{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;}" +
+        "#ctrls{position:absolute;bottom:10px;left:10px;display:flex;flex-direction:column;gap:6px;z-index:10;}" +
+        ".btn{width:32px;height:32px;border-radius:8px;border:1px solid #00E5FF;background:rgba(7,11,20,0.85);color:#00E5FF;font-size:18px;font-weight:bold;}" +
+        "#coords{position:absolute;top:8px;right:8px;background:rgba(7,11,20,0.82);color:#00E5FF;padding:3px 8px;border-radius:8px;font-size:11px;border:1px solid rgba(0,229,255,0.3);z-index:10;}" +
+        "</style></head><body><div id='wrap'>" +
+        "<div id='tiles'></div>" +
+        "<svg id='overlay'></svg>" +
+        "<div id='coords'></div>" +
+        "<div id='ctrls'><button class='btn' onclick='zoomBy(1)'>+</button><button class='btn' onclick='zoomBy(-1)'>-</button></div>" +
+        "</div><script>" +
+        "var cLat=$lat,cLon=$lon,zoom=15,dest=null;" +
+        "function lon2x(lon,z){return (lon+180)/360*Math.pow(2,z);}" +
+        "function lat2y(lat,z){var r=lat*Math.PI/180;return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*Math.pow(2,z);}" +
+        "function render(){" +
+        "var w=wrap.clientWidth||360,h=wrap.clientHeight||230;" +
+        "var cx=lon2x(cLon,zoom),cy=lat2y(cLat,zoom);" +
+        "var ox=w/2-cx*256,oy=h/2-cy*256;" +
+        "var minTx=Math.floor((-ox)/256),maxTx=Math.floor((w-ox)/256);" +
+        "var minTy=Math.floor((-oy)/256),maxTy=Math.floor((h-oy)/256);" +
+        "var n=Math.pow(2,zoom),html='';" +
+        "for(var tx=minTx;tx<=maxTx;tx++){for(var ty=minTy;ty<=maxTy;ty++){" +
+        "if(ty<0||ty>=n)continue;var wx=((tx%n)+n)%n;" +
+        "var px=Math.round(tx*256+ox),py=Math.round(ty*256+oy);" +
+        "html+="<img class='tile' style='left:"+px+"px;top:"+py+"px' src='https://tile.openstreetmap.org/"+zoom+"/"+wx+"/"+ty+".png'/>";" +
+        "}}" +
+        "tiles.innerHTML=html;" +
+        "var mx=w/2,my=h/2,svg='';" +
+        "if(dest){var dx=lon2x(dest[1],zoom)*256+ox,dy=lat2y(dest[0],zoom)*256+oy;" +
+        "svg+="<line x1='"+mx+"' y1='"+my+"' x2='"+dx+"' y2='"+dy+"' stroke='#00E5FF' stroke-width='3' stroke-dasharray='6,4'/>";" +
+        "svg+="<circle cx='"+dx+"' cy='"+dy+"' r='7' fill='#FFB300' stroke='#fff' stroke-width='2'/>";}" +
+        "svg+="<circle cx='"+mx+"' cy='"+my+"' r='8' fill='#00E5FF' stroke='#fff' stroke-width='2'/>";" +
+        "overlay.innerHTML=svg;" +
+        "coords.innerText=cLat.toFixed(4)+', '+cLon.toFixed(4)+' | Z'+zoom;" +
         "}" +
-        "window.setCenter=function(newLat,newLon){if(window.map&&window.meMarker){window.map.setView([newLat,newLon],15);window.meMarker.setLatLng([newLat,newLon]);}};" +
-        "window.showRoute=function(lat1,lon1,lat2,lon2){if(!window.map)return;L.circleMarker([lat2,lon2],{radius:8,color:'#FFB300',fillColor:'#FFB300',fillOpacity:0.9}).addTo(window.map);L.polyline([[lat1,lon1],[lat2,lon2]],{color:'#00E5FF',weight:4}).addTo(window.map);window.map.fitBounds([[lat1,lon1],[lat2,lon2]],{padding:[30,30]});};" +
-        "initMap();" +
+        "function zoomBy(d){zoom=Math.max(4,Math.min(18,zoom+d));render();}" +
+        "window.setCenter=function(la,lo){cLat=la;cLon=lo;render();};" +
+        "window.showRoute=function(la1,lo1,la2,lo2){cLat=(la1+la2)/2;cLon=(lo1+lo2)/2;dest=[la2,lo2];zoom=13;render();};" +
+        "var drag=false,lx=0,ly=0;" +
+        "wrap.addEventListener('touchstart',function(e){if(e.touches.length===1){drag=true;lx=e.touches[0].clientX;ly=e.touches[0].clientY;}});" +
+        "wrap.addEventListener('touchmove',function(e){if(!drag||e.touches.length!==1)return;var dx=e.touches[0].clientX-lx,dy=e.touches[0].clientY-ly;lx=e.touches[0].clientX;ly=e.touches[0].clientY;var scale=360/(256*Math.pow(2,zoom));cLon-=dx*scale;cLat+=dy*scale*0.85;render();});" +
+        "wrap.addEventListener('touchend',function(){drag=false;});" +
+        "setTimeout(render,60);" +
         "</script></body></html>"
 }
 

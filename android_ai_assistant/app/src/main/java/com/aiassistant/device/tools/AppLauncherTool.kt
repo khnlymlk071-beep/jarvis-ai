@@ -74,7 +74,21 @@ class AppLauncherTool(private val context: Context) {
         "maps" to "com.google.android.apps.maps",
         "מפות" to "com.google.android.apps.maps",
         "settings" to "com.android.settings",
-        "הגדרות" to "com.android.settings"
+        "הגדרות" to "com.android.settings",
+        "chrome" to "com.android.chrome",
+        "כרום" to "com.android.chrome",
+        "whatsapp" to "com.whatsapp",
+        "וואטסאפ" to "com.whatsapp",
+        "telegram" to "org.telegram.messenger",
+        "טלגרם" to "org.telegram.messenger",
+        "spotify" to "com.spotify.music",
+        "ספוטיפיי" to "com.spotify.music",
+        "gmail" to "com.google.android.gm",
+        "ג'ימייל" to "com.google.android.gm",
+        "ddmusic" to "com.ddmusic.player",
+        "phone" to "com.google.android.dialer",
+        "clock" to "com.google.android.deskclock",
+        "calculator" to "com.google.android.calculator"
     )
 
     private fun resolvePackageName(appNameOrPackage: String): String? {
