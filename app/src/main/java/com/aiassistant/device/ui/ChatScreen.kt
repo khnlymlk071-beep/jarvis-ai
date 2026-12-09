@@ -241,6 +241,8 @@ fun JarvisHolographicCore(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
     val messages by viewModel.messages.collectAsState()
     val isRunning by viewModel.isRunning.collectAsState()
