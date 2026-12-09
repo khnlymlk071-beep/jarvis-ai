@@ -341,7 +341,7 @@ private fun NativeComposeMap(
                         }
                         continue
                     }
-                    jobs.add(kotlinx.coroutines.async {
+                    jobs.add(async {
                         val urls = listOf(
                             "https://mt1.google.com/vt/lyrs=m&hl=iw&x=$tx&y=$ty&z=$zoom",
                             "https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png",
