@@ -248,7 +248,6 @@ object InternalMusicPlayer {
                     }
                     return super.onMediaButtonEvent(mediaButtonIntent)
                 }
-            })
             }, android.os.Handler(android.os.Looper.getMainLooper()))
             isActive = true
         }
