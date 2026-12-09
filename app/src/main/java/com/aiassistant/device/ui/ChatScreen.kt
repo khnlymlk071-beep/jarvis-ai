@@ -60,7 +60,6 @@ import com.aiassistant.device.data.MessageRole
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-@Composable
 fun JarvisHolographicCore(
     isListening: Boolean,
     isRunning: Boolean,
