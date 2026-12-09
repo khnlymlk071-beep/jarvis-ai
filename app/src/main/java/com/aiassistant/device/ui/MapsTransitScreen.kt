@@ -512,11 +512,11 @@ private suspend fun calculateSmartRoute(
     model: String
 ): Triple<String, Pair<Double, Double>?, Pair<Double, Double>?> = kotlinx.coroutines.coroutineScope {
     val startDef = if (originQuery.isBlank() || originQuery.contains("המיקום שלי")) {
-        kotlinx.coroutines.async(Dispatchers.IO) { myLat to myLon }
+        async(Dispatchers.IO) { myLat to myLon }
     } else {
-        kotlinx.coroutines.async(Dispatchers.IO) { geocodePlace(originQuery) ?: (myLat to myLon) }
+        async(Dispatchers.IO) { geocodePlace(originQuery) ?: (myLat to myLon) }
     }
-    val endDef = kotlinx.coroutines.async(Dispatchers.IO) { geocodePlace(destQuery) }
+    val endDef = async(Dispatchers.IO) { geocodePlace(destQuery) }
     val start = startDef.await()
     val end = endDef.await()
     var routeText = ""
