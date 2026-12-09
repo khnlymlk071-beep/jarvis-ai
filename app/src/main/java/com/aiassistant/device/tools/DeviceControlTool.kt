@@ -128,4 +128,46 @@ class DeviceControlTool(private val context: Context) {
         context.startActivity(intent)
         return JSONObject().put("status", "opened_wifi_panel")
     }
+
+    fun openBluetoothSettings(): JSONObject {
+        val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        return JSONObject().put("status", "opened_bluetooth_settings")
+    }
+
+    fun openAirplaneSettings(): JSONObject {
+        val intent = Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        return JSONObject().put("status", "opened_airplane_settings")
+    }
+
+    fun setRingerMode(mode: String): JSONObject {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val target = when (mode.lowercase()) {
+            "silent" -> AudioManager.RINGER_MODE_SILENT
+            "vibrate" -> AudioManager.RINGER_MODE_VIBRATE
+            else -> AudioManager.RINGER_MODE_NORMAL
+        }
+        return try {
+            audio.ringerMode = target
+            JSONObject().put("status", "ringer_updated").put("mode", mode)
+        } catch (t: Throwable) {
+            JSONObject().put("error", t.message ?: "Cannot change ringer mode without Do Not Disturb permission.")
+        }
+    }
+
+    fun takeSystemScreenshot(): JSONObject {
+        val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+            ?: return JSONObject().put("error", "Accessibility service is not enabled.")
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val ok = acc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
+            JSONObject().put("status", if (ok) "screenshot_taken" else "screenshot_failed")
+        } else {
+            JSONObject().put("error", "System screenshot requires Android 9+.")
+        }
+    }
 }

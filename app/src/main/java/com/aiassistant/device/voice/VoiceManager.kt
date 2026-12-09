@@ -105,12 +105,30 @@ class VoiceManager(context: Context) {
         return replies.random()
     }
 
+    companion object {
+        @Volatile
+        var isSpeaking: Boolean = false
+    }
+
     fun speak(text: String, onDone: (() -> Unit)? = null) {
-        onSpeakDoneCallback = onDone
-        if (text.isBlank()) {
+        isSpeaking = true
+        val wrappedDone: () -> Unit = {
+            isSpeaking = false
             onDone?.invoke()
+        }
+        onSpeakDoneCallback = wrappedDone
+        if (text.isBlank()) {
+            wrappedDone()
             return
         }
+        try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            if (am.mode != android.media.AudioManager.MODE_NORMAL) {
+                am.mode = android.media.AudioManager.MODE_NORMAL
+            }
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = true
+        } catch (_: Throwable) {}
 
         val elevenKey = prefs.elevenLabsApiKey
         val voiceId = prefs.elevenLabsVoiceId
@@ -119,10 +137,10 @@ class VoiceManager(context: Context) {
                 val mp3 = fetchElevenLabsAudio(text, elevenKey, voiceId)
                 if (mp3 != null) {
                     withContext(Dispatchers.Main) {
-                        playMp3File(mp3) { onDone?.invoke() }
+                        playMp3File(mp3) { wrappedDone() }
                     }
                 } else {
-                    withContext(Dispatchers.Main) { speakWithAndroidTts(text, onDone) }
+                    withContext(Dispatchers.Main) { speakWithAndroidTts(text, wrappedDone) }
                 }
             }
         } else if (prefs.apiKey.isNotBlank()) {
@@ -133,9 +151,9 @@ class VoiceManager(context: Context) {
                 if (sentences.size <= 1) {
                     val wav = fetchGeminiTtsAudio(text, key, vName)
                     if (wav != null) {
-                        withContext(Dispatchers.Main) { playMp3File(wav) { onDone?.invoke() } }
+                        withContext(Dispatchers.Main) { playMp3File(wav) { wrappedDone() } }
                     } else {
-                        withContext(Dispatchers.Main) { speakWithAndroidTts(text, onDone) }
+                        withContext(Dispatchers.Main) { speakWithAndroidTts(text, wrappedDone) }
                     }
                 } else {
                     val first = fetchGeminiTtsAudio(sentences.first(), key, vName)
@@ -147,17 +165,17 @@ class VoiceManager(context: Context) {
                         firstDone.await()
                         val second = restDeferred.await()
                         if (second != null) {
-                            withContext(Dispatchers.Main) { playMp3File(second) { onDone?.invoke() } }
+                            withContext(Dispatchers.Main) { playMp3File(second) { wrappedDone() } }
                         } else {
-                            withContext(Dispatchers.Main) { onDone?.invoke() }
+                            withContext(Dispatchers.Main) { wrappedDone() }
                         }
                     } else {
-                        withContext(Dispatchers.Main) { speakWithAndroidTts(text, onDone) }
+                        withContext(Dispatchers.Main) { speakWithAndroidTts(text, wrappedDone) }
                     }
                 }
             }
         } else {
-            speakWithAndroidTts(text, onDone)
+            speakWithAndroidTts(text, wrappedDone)
         }
     }
 

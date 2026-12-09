@@ -56,6 +56,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+    private val _liveStatus = MutableStateFlow<String?>(null)
+    val liveStatus: StateFlow<String?> = _liveStatus.asStateFlow()
+
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
 
@@ -361,9 +364,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 _isListening.value = false
                 com.aiassistant.device.service.JarvisBackgroundService.isForegroundMicBusy = false
                 _dictationText.value = ""
-                try { sr.destroy() } catch (_: Throwable) {}
-                preWarmRecognizer()
                 if (text.isNotBlank()) sendMessage(text)
+                viewModelScope.launch {
+                    try { sr.destroy() } catch (_: Throwable) {}
+                    delay(120)
+                    preWarmRecognizer()
+                }
             }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -371,7 +377,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 350L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 320L)
             }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -382,7 +388,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         rmsSilenceJob?.cancel()
                     } else if (hasSpoken && rmsdB < 1.8f && (rmsSilenceJob == null || rmsSilenceJob?.isActive != true)) {
                         rmsSilenceJob = viewModelScope.launch {
-                            delay(650)
+                            delay(620)
                             if (!finalized && hasSpoken) {
                                 try { sr.stopListening() } catch (_: Throwable) {}
                             }
@@ -391,11 +397,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
-                    if (lastPartial.isNotBlank()) {
-                        viewModelScope.launch {
-                            delay(100)
-                            if (!finalized && lastPartial.isNotBlank()) finalizeSpoken(lastPartial)
-                        }
+                    if (lastPartial.isNotBlank() && !finalized) {
+                        finalizeSpoken(lastPartial)
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -405,8 +408,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         lastPartial = partial
                         _dictationText.value = partial
                         silenceJob?.cancel()
+                        val wordCount = partial.split(rxWhitespace).count { it.isNotBlank() }
+                        val waitMs = if (wordCount >= 2) 450L else 850L
                         silenceJob = viewModelScope.launch {
-                            delay(380)
+                            delay(waitMs)
                             if (!finalized && lastPartial.isNotBlank()) {
                                 finalizeSpoken(lastPartial)
                             }
@@ -445,7 +450,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 if (!_isRunning.value && !_isListening.value) {
                     startVoiceInputOnce()
                 }
-                delay(350)
+                delay(150)
             }
         }
     }
@@ -517,15 +522,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val trimmed = text.trim()
         if (trimmed.isEmpty() || _isRunning.value) return
 
-        if (prefs.apiKey.isBlank()) {
-            _messages.value = _messages.value + ChatMessage(
-                role = MessageRole.ASSISTANT,
-                text = "חסר מפתח Gemini API בהגדרות.",
-                isError = true
-            )
-            return
-        }
-
         if (trimmed.equals(prefs.assistantName, ignoreCase = true)) {
             _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = trimmed)
             val ack = voiceManager.randomWakeAck(prefs.assistantName)
@@ -543,11 +539,21 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     fastReply.startsWith("מחפש") -> "מחפש, אדוני."
                     fastReply.startsWith("פותח את נגן") -> "מופעל, אדוני."
                     fastReply.startsWith("פותח") -> "פותח, אדוני."
+                    fastReply.startsWith("השעה") || fastReply.startsWith("היום") || fastReply.startsWith("התוצאה") || fastReply.startsWith("הסוללה") -> fastReply
                     fastReply in listOf("כן אדוני?", "לשירותך, בוס.") -> fastReply
                     else -> "בוצע, אדוני."
                 }
                 voiceManager.speak(instantVoiceAck)
             }
+            return
+        }
+
+        if (prefs.apiKey.isBlank()) {
+            _messages.value = _messages.value + ChatMessage(
+                role = MessageRole.ASSISTANT,
+                text = "פקודה זו דורשת מפתח Gemini API בהגדרות (כל הפקודות המהירות עובדות גם בלי מפתח).",
+                isError = true
+            )
             return
         }
         val specialistHint = detectSpecialistAppContext(trimmed)
@@ -573,6 +579,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 maxSteps = chosenMaxSteps,
                 requireConfirmationForSensitive = prefs.requireConfirmationForSensitiveTools,
                 onToolLog = { toolName, args, output, isError ->
+                    _liveStatus.value = when (toolName) {
+                        "web_search", "web_search_grounding" -> "🔍 מחפש באינטרנט..."
+                        "gmail_search", "gmail_read" -> "📧 קורא Gmail..."
+                        "drive_search" -> "☁️ בודק Google Drive..."
+                        "calendar_list" -> "📅 בודק יומן..."
+                        else -> "⚙️ מבצע: $toolName..."
+                    }
                     _messages.value = _messages.value + ChatMessage(
                         role = MessageRole.TOOL_LOG,
                         text = output,
@@ -588,6 +601,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     deferred.await()
                 }
             )
+            _liveStatus.value = null
             _isRunning.value = false
             handleAgentResult(result, spokenInput = false)
         }
@@ -681,6 +695,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             "טלפון" to "Phone", "חייגן" to "Phone",
             "שעון" to "Clock", "ספוטיפיי" to "Spotify", "spotify" to "Spotify",
             "טלגרם" to "Telegram", "telegram" to "Telegram",
+            "וואטסאפ" to "WhatsApp", "whatsapp" to "WhatsApp",
+            "מצלמה" to "Camera", "מחשבון" to "Calculator",
+            "גלריה" to "Gallery", "יומן" to "Calendar",
+            "הודעות" to "Messages", "אנשי קשר" to "Contacts",
             "טיקטוק" to "TikTok", "tiktok" to "TikTok",
             "אינסטגרם" to "Instagram", "instagram" to "Instagram",
             "טרמוקס" to "Termux", "termux" to "Termux",
@@ -688,6 +706,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             "קבצים" to "Files by Google", "מנהל קבצים" to "Files by Google",
             "חנות" to "Google Play", "גוגל פליי" to "Google Play", "play store" to "Google Play",
             "מוזיקה" to "DDMusic", "נגן מוזיקה" to "DDMusic", "ddmusic" to "DDMusic",
+            "כרום" to "Chrome", "chrome" to "Chrome",
+            "גוגל החיצוני" to "GoogleExternal", "גוגל חיצוני" to "GoogleExternal", "גוגל מסך מלא" to "GoogleExternal",
             "גוגל" to "Google", "google" to "Google"
         )
         if (q.contains("מפוצל") || q.contains("split screen")) {
@@ -735,7 +755,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     if (acc != null) {
                         for (wp in 0 until 18) {
                             if (acc.getActivePackage().contains("dynamite", ignoreCase = true)) break
-                            kotlinx.coroutines.delay(120)
+                            kotlinx.coroutines.delay(60)
                         }
                         acc.moveCurrentAppToFreeform("Chat")
                         kotlinx.coroutines.delay(350)
@@ -763,15 +783,43 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 .trim()
             val words = rest.split(rxWhitespace).filter { it.isNotBlank() }
             if (words.size >= 2) {
-                val targetName = if (words.size >= 3) "${words[0]} ${words[1]}" else words[0]
-                val msgBody = if (words.size >= 3) words.drop(2).joinToString(" ") else words.drop(1).joinToString(" ")
+                val twoWords = if (words.size >= 3) "${words[0]} ${words[1]}" else ""
+                val knownFromContacts2 = if (twoWords.isNotBlank()) {
+                    try {
+                        val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(twoWords).optJSONArray("matches")
+                        arr?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
+                    } catch (_: Throwable) { null }
+                } else null
+                val knownFromContacts1 = try {
+                    val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(words[0]).optJSONArray("matches")
+                    arr?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
+                } catch (_: Throwable) { null }
+                val knownFromNotifs1 = try {
+                    val arr = com.aiassistant.device.service.AssistantNotificationListenerService.getRecentNotifications(20).optJSONArray("notifications")
+                    var found: String? = null
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val t = arr.optJSONObject(i)?.optString("title").orEmpty()
+                            if (t.contains(words[0], ignoreCase = true)) { found = t; break }
+                        }
+                    }
+                    found
+                } catch (_: Throwable) { null }
+                val useTwoWords = knownFromContacts2 != null
+                val targetName = when {
+                    useTwoWords -> knownFromContacts2!!
+                    knownFromContacts1 != null -> knownFromContacts1
+                    knownFromNotifs1 != null -> knownFromNotifs1
+                    else -> words[0]
+                }
+                val msgBody = if (useTwoWords) words.drop(2).joinToString(" ") else words.drop(1).joinToString(" ")
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     // Tier 1: 100% Silent HTTP Webhook (no UI switch at all)
                     val webhookUrl = prefs.findWebhookForContact(targetName) ?: if (words.size >= 3) prefs.findWebhookForContact(words[0]) else null
                     val webhookBody = if (prefs.findWebhookForContact(targetName) != null) msgBody else if (words.size >= 3) words.drop(1).joinToString(" ") else msgBody
                     if (webhookUrl != null) {
                         try {
-                            val client = okhttp3.OkHttpClient()
+                            val client = fastHttpClient
                             val json = org.json.JSONObject().put("text", webhookBody).toString()
                             val req = okhttp3.Request.Builder()
                                 .url(webhookUrl)
@@ -809,16 +857,16 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         val expectedPkg = if (isTikTokSend) "com.zhiliaoapp.musically" else "com.google.android.apps.dynamite"
                         for (waitPkg in 0 until 20) {
                             if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
-                            kotlinx.coroutines.delay(120)
+                            kotlinx.coroutines.delay(60)
                         }
                         acc.moveCurrentAppToFreeform(targetAppForSend)
                         kotlinx.coroutines.delay(250)
                         if (isTikTokSend) {
-                            kotlinx.coroutines.delay(700)
+                            kotlinx.coroutines.delay(300)
                             val inboxLabels = listOf("תיבת דואר", "דואר נכנס", "הודעות", "Inbox", "Messages")
                             for (lbl in inboxLabels) {
                                 if (!acc.clickNodeByText(lbl).has("error")) {
-                                    kotlinx.coroutines.delay(600)
+                                    kotlinx.coroutines.delay(250)
                                     break
                                 }
                             }
@@ -826,37 +874,58 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         var clickedName: String? = null
                         var finalBody = msgBody
                         for (attempt in 0 until 10) {
-                            kotlinx.coroutines.delay(140)
-                            if (words.size >= 3 && !acc.clickNodeByText("${words[0]} ${words[1]}").has("error")) {
-                                clickedName = "${words[0]} ${words[1]}"
-                                finalBody = words.drop(2).joinToString(" ")
+                            kotlinx.coroutines.delay(70)
+                            if (!acc.clickNodeByText(targetName).has("error")) {
+                                clickedName = targetName
+                                finalBody = msgBody
                                 break
                             }
-                            if (!acc.clickNodeByText(words[0]).has("error")) {
+                            if (targetName != words[0] && !acc.clickNodeByText(words[0]).has("error")) {
                                 clickedName = words[0]
-                                finalBody = words.drop(1).joinToString(" ")
+                                finalBody = msgBody
                                 break
                             }
                         }
                         if (clickedName == null) {
-                            val searchClicked = !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("Search", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("New chat", skipEditable = false).has("error")
+                            val searchClicked = !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("הודעה חדשה", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("שיחה חדשה", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("התחלת צ'אט", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("כתיבת הודעה", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("New chat", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("Start a chat", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("Search", skipEditable = false).has("error")
                             if (searchClicked) {
-                                kotlinx.coroutines.delay(450)
-                                acc.typeIntoFocusedOrEditable(words[0])
-                                kotlinx.coroutines.delay(350)
+                                kotlinx.coroutines.delay(280)
+                                acc.typeIntoFocusedOrEditable(targetName, submitSearch = true)
+                                kotlinx.coroutines.delay(320)
                                 for (attempt in 0 until 12) {
-                                    kotlinx.coroutines.delay(180)
-                                    if (words.size >= 3 && acc.clickContactResultBelowSearch("${words[0]} ${words[1]}")) {
-                                        clickedName = "${words[0]} ${words[1]}"
-                                        finalBody = words.drop(2).joinToString(" ")
+                                    kotlinx.coroutines.delay(140)
+                                    if (acc.clickContactResultBelowSearch(targetName)) {
+                                        clickedName = targetName
+                                        finalBody = msgBody
                                         break
                                     }
-                                    if (acc.clickContactResultBelowSearch(words[0])) {
+                                    if (targetName != words[0] && acc.clickContactResultBelowSearch(words[0])) {
                                         clickedName = words[0]
-                                        finalBody = words.drop(1).joinToString(" ")
+                                        finalBody = msgBody
+                                        break
+                                    }
+                                    if (attempt == 3) {
+                                        // Hide soft keyboard so the Freeform window has room to show contact results!
+                                        acc.performGlobal("back")
+                                        kotlinx.coroutines.delay(220)
+                                    }
+                                    if (attempt == 6) {
+                                        val wb = acc.getWindowBounds()
+                                        acc.swipe(wb.centerX().toFloat(), wb.top + wb.height() * 0.78f, wb.centerX().toFloat(), wb.top + wb.height() * 0.30f)
+                                    }
+                                    if (attempt == 9) {
+                                        val wb = acc.getWindowBounds()
+                                        acc.tapAt(wb.centerX().toFloat(), wb.top + wb.height() * 0.65f)
+                                        clickedName = targetName
+                                        finalBody = msgBody
                                         break
                                     }
                                 }
@@ -864,25 +933,22 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         if (clickedName != null) {
                             var readyToType = false
-                            for (w in 0 until 18) {
-                                if (!acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
-                                kotlinx.coroutines.delay(140)
-                                if (acc.hasBottomMessageBox()) {
+                            for (w in 0 until 22) {
+                                kotlinx.coroutines.delay(90)
+                                if (acc.hasBottomMessageBox() || acc.hasEditableField()) {
                                     readyToType = true
                                     break
                                 }
-                                if (w == 1 || w == 4 || w == 7) {
-                                    acc.tapNodeByText(clickedName)
+                                if (w == 2 || w == 6 || w == 10) {
+                                    acc.clickContactResultBelowSearch(clickedName)
                                 }
                             }
-                            if (readyToType && acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) {
+                            if (readyToType) {
+                                kotlinx.coroutines.delay(140)
+                                acc.typeIntoFocusedOrEditable(finalBody, submitSearch = true, bottomOnly = true)
                                 kotlinx.coroutines.delay(200)
-                                acc.typeIntoFocusedOrEditable(finalBody, submitSearch = false, bottomOnly = true)
-                                kotlinx.coroutines.delay(250)
-                                if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) {
-                                    if (!acc.clickBottomSendButton()) {
-                                        acc.tapNextToBottomBox()
-                                    }
+                                if (!acc.clickBottomSendButton()) {
+                                    acc.tapNextToBottomBox()
                                 }
                             }
                         }
@@ -916,6 +982,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         val enc = java.net.URLEncoder.encode(searchQuery, "UTF-8")
                         when (mappedApp) {
                             "YouTube" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
+                            "Google", "Chrome", "GoogleExternal" -> runExternalGoogleSearch(searchQuery)
                             "Maps" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "geo:0,0?q=$enc"))
                             "Google Play" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "market://search?q=$enc"))
                             else -> {
@@ -929,7 +996,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         }
                                         kotlinx.coroutines.delay(250)
                                     } else {
-                                        kotlinx.coroutines.delay(500)
+                                        kotlinx.coroutines.delay(220)
                                     }
                                     var searchOpened = acc.hasEditableField()
                                     if (!searchOpened) {
@@ -1014,8 +1081,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         val enc = java.net.URLEncoder.encode(searchQuery, "UTF-8")
                         when (mappedApp) {
                             "YouTube" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
+                            "GoogleExternal", "Chrome" -> runExternalGoogleSearch(searchQuery)
                             "Google" -> {
+                                _liveStatus.value = "🔍 מחפש בגוגל: $searchQuery..."
                                 val webRes = toolRegistry.executeTool("web_search", org.json.JSONObject().put("query", searchQuery))
+                                _liveStatus.value = null
                                 _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = webRes.json.optString("summary", webRes.json.toString().take(900)))
                             }
                             "Maps" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "geo:0,0?q=$enc"))
@@ -1031,7 +1101,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         }
                                         kotlinx.coroutines.delay(250)
                                     } else {
-                                        kotlinx.coroutines.delay(500)
+                                        kotlinx.coroutines.delay(220)
                                     }
                                     var searchOpened = acc.hasEditableField()
                                     if (!searchOpened) {
@@ -1095,12 +1165,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             val rawTarget = q.removePrefix("פתח ").removePrefix("תפתח ").removePrefix("הפעל ").removePrefix("open ").removePrefix("את ").trim()
             val mapped = appAliases.entries.sortedByDescending { it.key.length }.firstOrNull { rawTarget.contains(it.key) }?.value ?: rawTarget
             if (mapped.isNotBlank()) {
-                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", mapped))
-                    if (mapped == "Chat") {
-                        kotlinx.coroutines.delay(450)
+                if (mapped == "Chat") {
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        com.aiassistant.device.tools.AppLauncherTool(getApplication()).launchApp("Chat")
+                        kotlinx.coroutines.delay(280)
                         com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform("Chat")
                     }
+                } else {
+                    com.aiassistant.device.tools.AppLauncherTool(getApplication()).launchApp(mapped)
                 }
                 return "פותח את $mapped, אדוני."
             }
@@ -1180,7 +1252,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         var ytUrl = ""
                         try {
                             val enc = java.net.URLEncoder.encode(songQuery, "UTF-8")
-                            val client = okhttp3.OkHttpClient()
+                            val client = fastHttpClient
                             val req = okhttp3.Request.Builder()
                                 .url("https://www.youtube.com/results?search_query=$enc")
                                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
@@ -1208,7 +1280,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         } else {
                             val siteEnc = java.net.URLEncoder.encode(site, "UTF-8")
                             toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.google.com/search?q=$siteEnc"))
-                            kotlinx.coroutines.delay(1500)
+                            for (_w in 0 until 15) { kotlinx.coroutines.delay(80); if (com.aiassistant.device.service.AssistantAccessibilityService.instance?.hasEditableField() == true) break }
                             val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                             if (acc != null) {
                                 acc.clickLinkBelowSearchBar(site)
@@ -1240,27 +1312,50 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 setScreenOffBackgroundService(true)
                 "הפעלתי האזנה רציפה ברקע, אדוני."
             }
-            q.contains("תדליק לי שיר") || q.contains("תדליק שיר") || q.contains("הדלק שיר") || q.contains("שים לי שיר") || q.contains("שים שיר") || q.contains("תפעיל מוזיקה") || q.contains("תדליק מוזיקה") || q.startsWith("נגן את ") || q.startsWith("תנגן ") -> {
+            ((q.contains("שיר") || q.contains("מוזיק")) && (q.contains("דליק") || q.contains("דלק") || q.contains("שים") || q.contains("תן") || q.contains("נגן") || q.contains("פעיל") || q.contains("הפעל") || q.contains("שמיע") || q.contains("ערבב")) && !q.contains("כבה") && !q.contains("עצור") && !q.contains("הפסק") && !q.contains("סגור") && !q.contains("הורד") && !q.contains("חדשים")) || q.startsWith("נגן את ") || q.startsWith("תנגן ") -> {
                 val songFilter = q
+                    .replace("להדליק לי שיר", "")
+                    .replace("להדליק שיר", "")
                     .replace("תדליק לי שיר", "")
                     .replace("תדליק שיר", "")
                     .replace("הדלק שיר", "")
+                    .replace("תשים לי שיר", "")
+                    .replace("תשים שיר", "")
                     .replace("שים לי שיר", "")
                     .replace("שים שיר", "")
+                    .replace("להפעיל שיר", "")
+                    .replace("תפעיל שיר", "")
                     .replace("תפעיל מוזיקה", "")
+                    .replace("להדליק מוזיקה", "")
                     .replace("תדליק מוזיקה", "")
+                    .replace("תנגן שיר", "")
+                    .replace("לנגן שיר", "")
+                    .replace("תשמיע שיר", "")
+                    .replace("תערבב שירים", "")
                     .replace("נגן את ", "")
                     .replace("תנגן ", "")
                     .trim()
                 return com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(getApplication(), songFilter)
             }
-            q in listOf("שיר הבא", "דלג שיר", "תעביר שיר", "הבא") -> {
+            q.contains("כבה שיר") || q.contains("תכבה שיר") || q.contains("כבה את השיר") || q.contains("תכבה את השיר") || q.contains("כבה מוזיקה") || q.contains("תכבה מוזיקה") || q.contains("סגור שיר") || q.contains("סגור מוזיקה") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.stop(getApplication())
+            }
+            q in listOf("שיר הבא", "דלג שיר", "תעביר שיר", "הבא") || q.contains("תעביר לשיר הבא") -> {
                 return com.aiassistant.device.tools.InternalMusicPlayer.next(getApplication())
             }
-            q in listOf("עצור מוזיקה", "עצור שיר", "הפסק מוזיקה", "תעצור את השיר") -> {
+            q in listOf("שיר קודם", "תחזיר שיר", "שיר אחורה", "הקודם") || q.contains("חזור לשיר הקודם") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.previous(getApplication())
+            }
+            q.contains("העבר קדימה") || q.contains("תעביר קדימה") || q.contains("דלג קדימה") || q.contains("קדימה 10") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.seekForward()
+            }
+            q.contains("תחזיר אחורה") || q.contains("החזר אחורה") || q.contains("תעביר אחורה") || q.contains("אחורה 10") -> {
+                return com.aiassistant.device.tools.InternalMusicPlayer.seekBackward()
+            }
+            q.contains("עצור מוזיקה") || q.contains("עצור שיר") || q.contains("עצור את השיר") || q.contains("תעצור שיר") || q.contains("תעצור את השיר") || q.contains("הפסק מוזיקה") || q.contains("השהה שיר") || q.contains("השהה מוזיקה") -> {
                 return com.aiassistant.device.tools.InternalMusicPlayer.pause(getApplication())
             }
-            q in listOf("המשך מוזיקה", "תמשיך את השיר", "הפעל מוזיקה") -> {
+            q.contains("המשך מוזיקה") || q.contains("המשך שיר") || q.contains("תמשיך שיר") || q.contains("תמשיך את השיר") || q == "הפעל מוזיקה" -> {
                 return com.aiassistant.device.tools.InternalMusicPlayer.resume(getApplication())
             }
             q.contains("כמה זמן יקח לי ל") || q.contains("כמה זמן נסיעה ל") || q.contains("זמן נסיעה ל") || q.contains("איך מגיעים ל") -> {
@@ -1272,13 +1367,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     .trim()
                 if (dest.isNotBlank()) {
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        _liveStatus.value = "🗺️ מחשב מסלול אל $dest..."
                         val lm = getApplication<Application>().getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
                         @Suppress("MissingPermission")
                         val loc = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
                             ?: lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
                         val lat1 = loc?.latitude ?: 31.7857
                         val lon1 = loc?.longitude ?: 35.2124
-                        val client = okhttp3.OkHttpClient()
+                        val client = fastHttpClient
                         val enc = java.net.URLEncoder.encode("$dest ישראל", "UTF-8")
                         val geoReq = okhttp3.Request.Builder()
                             .url("https://nominatim.openstreetmap.org/search?q=$enc&format=json&limit=1")
@@ -1303,6 +1399,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         } else {
                             "לא הצלחתי לאתר את היעד '$dest'."
                         }
+                        _liveStatus.value = null
                         _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = replyMsg)
                         if (prefs.autoSpeakResponses) voiceManager.speak(replyMsg)
                     }
@@ -1379,10 +1476,272 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 "מנמיך ווליום, אדוני."
             }
-            q.contains("מה הסוללה") || q.contains("כמה סוללה") -> {
+            q.contains("צלם מסך") || q.contains("צילום מסך") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    kotlinx.coroutines.delay(180)
+                    toolRegistry.executeTool("take_system_screenshot", org.json.JSONObject())
+                }
+                "מצלם מסך, אדוני."
+            }
+            q.contains("נעל מסך") || q.contains("כבה מסך") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("screen_global_action", org.json.JSONObject().put("action", "lock_screen"))
+                }
+                "נועל מסך, אדוני."
+            }
+            q.contains("הגדרות מהירות") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("screen_global_action", org.json.JSONObject().put("action", "quick_settings"))
+                }
+                "פותח הגדרות מהירות, אדוני."
+            }
+            q.contains("וילון התראות") || q.contains("פתח התראות") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("screen_global_action", org.json.JSONObject().put("action", "notifications"))
+                }
+                "פותח התראות, אדוני."
+            }
+            q.contains("וויפי") || q.contains("wifi") || q.contains("wi-fi") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("open_wifi_settings", org.json.JSONObject())
+                }
+                "פותח שליטת Wi-Fi מהירה, אדוני."
+            }
+            q.contains("בלוטות") || q.contains("bluetooth") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("open_bluetooth_settings", org.json.JSONObject())
+                }
+                "פותח שליטת בלוטות', אדוני."
+            }
+            q.contains("מצב טיסה") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    com.aiassistant.device.tools.DeviceControlTool(getApplication()).openAirplaneSettings()
+                }
+                "פותח הגדרות מצב טיסה, אדוני."
+            }
+            q.contains("מצב שקט") || q.contains("שים על שקט") || q.contains("השתק טלפון") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("set_ringer_mode", org.json.JSONObject().put("mode", "silent"))
+                }
+                "מעביר למצב שקט, אדוני."
+            }
+            q.contains("מצב רטט") || q.contains("שים על רטט") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("set_ringer_mode", org.json.JSONObject().put("mode", "vibrate"))
+                }
+                "מעביר למצב רטט, אדוני."
+            }
+            q.contains("מצב רגיל") || q.contains("החזר צלצול") || q.contains("בטל שקט") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("set_ringer_mode", org.json.JSONObject().put("mode", "normal"))
+                }
+                "מחזיר לצלצול רגיל, אדוני."
+            }
+            q.contains("הגבר בהירות") || q.contains("תגביר בהירות") || q.contains("בהירות מקסימלית") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("set_brightness", org.json.JSONObject().put("level", 240))
+                }
+                "מגביר בהירות מסך, אדוני."
+            }
+            q.contains("הנמך בהירות") || q.contains("תנמיך בהירות") || q.contains("בהירות נמוכה") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("set_brightness", org.json.JSONObject().put("level", 45))
+                }
+                "מנמיך בהירות מסך, אדוני."
+            }
+            q.contains("מה התאריך") || q.contains("איזה תאריך") || q.contains("איזה יום היום") || q == "מה היום" -> {
+                val sdf = java.text.SimpleDateFormat("EEEE, dd/MM/yyyy", java.util.Locale("he", "IL"))
+                "היום ${sdf.format(java.util.Date())}, אדוני."
+            }
+            q.contains("מי אתה") || q.contains("מה אתה יודע") || q in listOf("בדיקה", "עובד", "עובד?", "אתה עובד") -> {
+                "אני ${prefs.assistantName}, העוזר האישי שלך. הפקודות המהירות (אפליקציות, מוזיקה, מערכת, קבצים, ניווט, טיימרים ושיחות) עובדות מיידית בלי לצרוך מכסת API."
+            }
+            q.contains("ווליום מקסימלי") || q.contains("מקסימום ווליום") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("set_volume", org.json.JSONObject().put("stream", "media").put("level_percent", 100))
+                }
+                "ווליום על מקסימום, אדוני."
+            }
+            q.contains("השתק מדיה") || q.contains("השתק ווליום") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("set_volume", org.json.JSONObject().put("stream", "media").put("level_percent", 0))
+                }
+                "השתקתי מדיה, אדוני."
+            }
+            q in listOf("חזור אחורה", "אחורה") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("screen_global_action", org.json.JSONObject().put("action", "back"))
+                }
+                "חוזר אחורה, אדוני."
+            }
+            q in listOf("מסך הבית", "למסך הבית", "בית") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("screen_global_action", org.json.JSONObject().put("action", "home"))
+                }
+                "עובר למסך הבית, אדוני."
+            }
+            q in listOf("אפליקציות אחרונות", "פתח אחרונות") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    toolRegistry.executeTool("screen_global_action", org.json.JSONObject().put("action", "recents"))
+                }
+                "פותח אפליקציות אחרונות, אדוני."
+            }
+            q.contains("טיימר") -> {
+                val numMatch = Regex("(\d+)").find(q)
+                val valNum = numMatch?.groupValues?.get(1)?.toIntOrNull()
+                if (valNum != null && valNum > 0) {
+                    val secs = if (q.contains("שני")) valNum else if (q.contains("שע")) valNum * 3600 else valNum * 60
+                    val unit = if (q.contains("שני")) "שניות" else if (q.contains("שע")) "שעות" else "דקות"
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        toolRegistry.executeTool("set_timer", org.json.JSONObject().put("seconds", secs).put("message", "J.A.R.V.I.S."))
+                    }
+                    "מפעיל טיימר ל-$valNum $unit, אדוני."
+                } else null
+            }
+            q.contains("שעון מעורר") || q.contains("תעיר אותי ב") -> {
+                val timeMatch = Regex("(\d{1,2})[:.](\d{2})").find(q)
+                if (timeMatch != null) {
+                    val h = timeMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: 7
+                    val m = timeMatch.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        toolRegistry.executeTool("set_alarm", org.json.JSONObject().put("hour", h).put("minute", m).put("message", "J.A.R.V.I.S."))
+                    }
+                    "מכוון שעון מעורר ל-%02d:%02d, אדוני.".format(h, m)
+                } else null
+            }
+            q.startsWith("תתקשר ל") || q.startsWith("התקשר ל") || q.startsWith("חייג ל") || q.startsWith("תחייג ל") -> {
+                val target = q
+                    .removePrefix("תתקשר ל")
+                    .removePrefix("התקשר ל")
+                    .removePrefix("תחייג ל")
+                    .removePrefix("חייג ל")
+                    .trim()
+                if (target.isNotBlank()) {
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val digits = target.filter { it.isDigit() || it == '+' }
+                        if (digits.length >= 7) {
+                            toolRegistry.executeTool("make_phone_call", org.json.JSONObject().put("phone_number", digits))
+                        } else {
+                            val cRes = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(target)
+                            val arr = cRes.optJSONArray("matches")
+                            val phone = arr?.optJSONObject(0)?.optString("phone", "")
+                                ?: arr?.optJSONObject(0)?.optString("number", "")
+                                ?: ""
+                            if (phone.isNotBlank()) {
+                                toolRegistry.executeTool("make_phone_call", org.json.JSONObject().put("phone_number", phone))
+                            } else {
+                                _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = "לא מצאתי מספר טלפון עבור '$target'.")
+                            }
+                        }
+                    }
+                    "מחייג אל $target, אדוני."
+                } else null
+            }
+            q.contains("מייל אחרון") || q.contains("מיילים") || q.contains("בדוק ג'ימייל") || q.contains("בדוק גימייל") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    _liveStatus.value = "📧 בודק Gmail בענן..."
+                    val gwt = com.aiassistant.device.tools.GoogleWorkspaceTool(getApplication(), prefs)
+                    val res = gwt.searchGmail("", 5)
+                    _liveStatus.value = null
+                    val msg = if (res.has("error")) {
+                        "כדי לקרוא מיילים ישירות כאן, הדבק טוקן Google OAuth בהגדרות (חינם וללא אשראי)."
+                    } else {
+                        val arr = res.optJSONArray("messages")
+                        if (arr == null || arr.length() == 0) "לא נמצאו מיילים חדשים."
+                        else buildString {
+                            appendLine("מיילים אחרונים:")
+                            for (i in 0 until arr.length().coerceAtMost(5)) {
+                                val m = arr.getJSONObject(i)
+                                val hdrs = m.optJSONArray("headers")
+                                var subj = "(ללא נושא)"
+                                var from = ""
+                                if (hdrs != null) {
+                                    for (h in 0 until hdrs.length()) {
+                                        val ho = hdrs.getJSONObject(h)
+                                        if (ho.optString("name").equals("Subject", true)) subj = ho.optString("value")
+                                        if (ho.optString("name").equals("From", true)) from = ho.optString("value").substringBefore("<").trim()
+                                    }
+                                }
+                                appendLine("• $subj — $from")
+                            }
+                        }.trim()
+                    }
+                    _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = msg)
+                }
+                return "בודק Gmail בענן, אדוני."
+            }
+            q.contains("בדוק דרייב") || q.contains("קבצים בדרייב") || q.contains("גוגל דרייב") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    _liveStatus.value = "☁️ בודק Google Drive..."
+                    val gwt = com.aiassistant.device.tools.GoogleWorkspaceTool(getApplication(), prefs)
+                    val res = gwt.searchDriveFiles("")
+                    _liveStatus.value = null
+                    val msg = if (res.has("error")) {
+                        "כדי לקרוא קבצים מ-Google Drive, הדבק טוקן Google OAuth בהגדרות."
+                    } else {
+                        val arr = res.optJSONArray("files")
+                        if (arr == null || arr.length() == 0) "לא נמצאו קבצים בדרייב."
+                        else buildString {
+                            appendLine("קבצים אחרונים בדרייב:")
+                            for (i in 0 until arr.length().coerceAtMost(6)) {
+                                appendLine("• ${arr.getJSONObject(i).optString("name")}")
+                            }
+                        }.trim()
+                    }
+                    _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = msg)
+                }
+                return "בודק Google Drive, אדוני."
+            }
+            q.contains("מה יש לי ביומן") || q.contains("פגישות ביומן") || q.contains("בדוק יומן") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    _liveStatus.value = "📅 בודק יומן Google..."
+                    val gwt = com.aiassistant.device.tools.GoogleWorkspaceTool(getApplication(), prefs)
+                    val res = gwt.listCloudCalendarEvents(6)
+                    _liveStatus.value = null
+                    val msg = if (res.has("error")) {
+                        "כדי לקרוא את יומן Google, הדבק טוקן Google OAuth בהגדרות."
+                    } else {
+                        val arr = res.optJSONArray("events")
+                        if (arr == null || arr.length() == 0) "אין אירועים קרובים ביומן."
+                        else buildString {
+                            appendLine("אירועים קרובים ביומן:")
+                            for (i in 0 until arr.length()) {
+                                val ev = arr.getJSONObject(i)
+                                appendLine("• ${ev.optString("summary")} (${ev.optString("start").take(16).replace("T", " ")})")
+                            }
+                        }.trim()
+                    }
+                    _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = msg)
+                }
+                return "בודק יומן Google, אדוני."
+            }
+            q.startsWith("כמה זה ") -> {
+                val expr = q.removePrefix("כמה זה ").replace("כפול", "*").replace("חלקי", "/").replace("פלוס", "+").replace("ועוד", "+").replace("פחות", "-").replace("מינוס", "-").trim()
+                val m = Regex("^(-?\d+(?:\.\d+)?)\s*([+\-*/xX])\s*(-?\d+(?:\.\d+)?)$").find(expr)
+                if (m != null) {
+                    val a = m.groupValues[1].toDoubleOrNull()
+                    val op = m.groupValues[2]
+                    val b = m.groupValues[3].toDoubleOrNull()
+                    if (a != null && b != null) {
+                        val resVal = when (op) {
+                            "+" -> a + b
+                            "-" -> a - b
+                            "*", "x", "X" -> a * b
+                            "/" -> if (b != 0.0) a / b else Double.NaN
+                            else -> Double.NaN
+                        }
+                        if (!resVal.isNaN()) {
+                            val formatted = if (resVal % 1.0 == 0.0) resVal.toLong().toString() else "%.2f".format(resVal)
+                            "התוצאה היא $formatted, אדוני."
+                        } else null
+                    } else null
+                } else null
+            }
+            q.contains("מה הסוללה") || q.contains("כמה סוללה") || q in listOf("סטטוס", "מצב מכשיר") -> {
                 val bm = getApplication<Application>().getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
                 val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                "הסוללה ב-$pct%, אדוני."
+                val now = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                "הסוללה ב-$pct%, השעה $now, הכול תקין, אדוני."
             }
             else -> null
         }
@@ -1397,6 +1756,62 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun triggerMorningBriefing() {
         sendMessage("תן לי תדרוך בוקר קצר וממוקד בסגנון ג'ארוויס: מה השעה, מזג האוויר העדכני במיקום שלי, מצב הסוללה, התראות אחרונות ופגישות קרובות.")
+    }
+
+    private val fastHttpClient: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(5, 30, java.util.concurrent.TimeUnit.SECONDS))
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
+    private suspend fun runExternalGoogleSearch(query: String) {
+        val launchRes = toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", "Google"))
+        if (launchRes.json.has("error")) {
+            toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", "Chrome"))
+        }
+        val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance ?: return
+        for (i in 0 until 24) {
+            val pkg = acc.getActivePackage()
+            if (pkg.contains("googlequicksearchbox", ignoreCase = true) || pkg.contains("chrome", ignoreCase = true)) break
+            kotlinx.coroutines.delay(60)
+        }
+        kotlinx.coroutines.delay(80)
+        var editableReady = acc.hasEditableField()
+        if (!editableReady) {
+            val labels = listOf("חיפוש", "חפש", "Search", "חפש או הקלד כתובת אתר", "Search or type URL")
+            for (lbl in labels) {
+                if (!acc.clickNodeByText(lbl, skipEditable = false).has("error")) {
+                    for (w in 0 until 10) {
+                        kotlinx.coroutines.delay(50)
+                        if (acc.hasEditableField()) { editableReady = true; break }
+                    }
+                    if (editableReady) break
+                }
+            }
+        }
+        if (!editableReady && acc.clickSearchIconByViewId()) {
+            for (w in 0 until 10) {
+                kotlinx.coroutines.delay(50)
+                if (acc.hasEditableField()) { editableReady = true; break }
+            }
+        }
+        if (!editableReady) {
+            val wb = acc.getWindowBounds()
+            acc.tapAt(wb.left + wb.width() * 0.50f, wb.top + wb.height() * 0.12f)
+            for (w in 0 until 10) {
+                kotlinx.coroutines.delay(50)
+                if (acc.hasEditableField()) { editableReady = true; break }
+            }
+        }
+        if (editableReady) {
+            acc.typeIntoFocusedOrEditable(query, submitSearch = true)
+            kotlinx.coroutines.delay(60)
+            if (acc.clickNodeByText("חפש").has("error")) {
+                acc.clickNodeByText("Search")
+            }
+        }
     }
 
     fun clearChat() {

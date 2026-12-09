@@ -65,6 +65,55 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
 
     Scaffold(
         bottomBar = {
+            androidx.compose.foundation.layout.Column {
+                val musicActive by com.aiassistant.device.tools.InternalMusicPlayer.isActiveFlow.collectAsState()
+                val musicPlaying by com.aiassistant.device.tools.InternalMusicPlayer.isPlayingFlow.collectAsState()
+                val musicTitle by com.aiassistant.device.tools.InternalMusicPlayer.titleFlow.collectAsState()
+                if (musicActive) {
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    androidx.compose.material3.Surface(
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant,
+                        tonalElevation = 6.dp
+                    ) {
+                        androidx.compose.foundation.layout.Row(
+                            modifier = androidx.compose.ui.Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = musicTitle,
+                                maxLines = 1,
+                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                                modifier = androidx.compose.ui.Modifier
+                                    .weight(1f)
+                                    .clickable { selectedTab = 1; appsSubScreen = "music" }
+                            )
+                            androidx.compose.material3.IconButton(onClick = { com.aiassistant.device.tools.InternalMusicPlayer.previous(ctx) }) {
+                                Text("⏮")
+                            }
+                            androidx.compose.material3.IconButton(onClick = { com.aiassistant.device.tools.InternalMusicPlayer.seekBackward() }) {
+                                Text("⏪")
+                            }
+                            androidx.compose.material3.IconButton(onClick = {
+                                if (musicPlaying) com.aiassistant.device.tools.InternalMusicPlayer.pause(ctx)
+                                else com.aiassistant.device.tools.InternalMusicPlayer.resume(ctx)
+                            }) {
+                                Text(if (musicPlaying) "⏸" else "▶")
+                            }
+                            androidx.compose.material3.IconButton(onClick = { com.aiassistant.device.tools.InternalMusicPlayer.seekForward() }) {
+                                Text("⏩")
+                            }
+                            androidx.compose.material3.IconButton(onClick = { com.aiassistant.device.tools.InternalMusicPlayer.next(ctx) }) {
+                                Text("⏭")
+                            }
+                            androidx.compose.material3.IconButton(onClick = { com.aiassistant.device.tools.InternalMusicPlayer.stop(ctx) }) {
+                                Text("✕")
+                            }
+                        }
+                    }
+                }
             NavigationBar {
                 NavigationBarItem(
                     selected = selectedTab == 0,
@@ -90,6 +139,7 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
                     icon = { Icon(Icons.Default.Settings, contentDescription = "הגדרות") },
                     label = { Text("הגדרות") }
                 )
+            }
             }
         }
     ) { innerPadding ->

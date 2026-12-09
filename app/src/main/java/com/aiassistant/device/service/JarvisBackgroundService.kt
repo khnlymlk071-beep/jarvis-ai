@@ -67,24 +67,31 @@ class JarvisBackgroundService : Service() {
         val voiceProfile = VoiceProfileManager(this, prefs)
 
         serviceScope.launch {
-            val voiceProfile = VoiceProfileManager(this@JarvisBackgroundService, prefs)
             while (isActive) {
-                if (prefs.apiKey.isBlank() || isForegroundMicBusy) {
-                    delay(800)
+                if (prefs.apiKey.isBlank() || isForegroundMicBusy || VoiceManager.isSpeaking) {
+                    if (isForegroundMicBusy) voiceProfile.releaseContinuousRecorder()
+                    delay(350)
                     continue
                 }
-                // Wait quietly with local VAD before waking SpeechRecognizer (prevents mic icon flickering)
-                val samples = try { voiceProfile.recordUtteranceWithVad() } catch (_: Throwable) { null }
-                if (samples == null) {
-                    delay(450)
+                // Local VAD with lowered 200.0 threshold + pre-roll buffer
+                val samples = try {
+                    voiceProfile.recordUtteranceWithVad(
+                        maxDurationMs = 60000,
+                        silenceTimeoutMs = 950,
+                        shouldStop = { !isActive || isForegroundMicBusy || VoiceManager.isSpeaking }
+                    )
+                } catch (_: Throwable) { null }
+                if (samples == null || isForegroundMicBusy || VoiceManager.isSpeaking) {
+                    delay(160)
                     continue
                 }
                 val wavB64 = Base64.encodeToString(voiceProfile.pcmToWavBytes(samples), Base64.NO_WRAP)
+                // Dedicated fast audio listener model (separate quota from main chat model)
                 val res = engine.runAudioTurn(
                     wavBase64 = wavB64,
                     apiKey = prefs.apiKey,
-                    model = prefs.modelName,
-                    systemPrompt = "אם המשתמש אומר פקודה (פתח/שלח/חפש/מה השעה/תדליק שיר), תמלל ובצע או החזר רק את הפקודה. אם זה רעש רקע החזר [SILENT].",
+                    model = "gemini-3.5-flash-lite",
+                    systemPrompt = "אתה סוכן הקשבה חיצונית של ג'ארוויס. אם המשתמש פונה אליך או אומר פקודה (ג'ארוויס/פתח/שלח/חפש/צלם מסך/מה השעה/תדליק שיר), בצע מיד וענה בקצרה בעברית. אם זה רעש רקע או דיבור לא קשור החזר [SILENT].",
                     requireConfirmationForSensitive = false,
                     maxSteps = 4,
                     onToolLog = { _, _, _, _ -> },
@@ -98,7 +105,7 @@ class JarvisBackgroundService : Service() {
                         done.await()
                     }
                 }
-                delay(500)
+                delay(200)
             }
         }
     }

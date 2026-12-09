@@ -345,6 +345,11 @@ class ToolRegistry(
             "percent" to prop("integer", "Volume percentage 0 to 100")
         ), listOf("percent")))
         put(decl("open_wifi_settings", "Open the system Wi-Fi quick panel or settings."))
+        put(decl("open_bluetooth_settings", "Open Bluetooth settings."))
+        put(decl("set_ringer_mode", "Set phone ringer mode: silent, vibrate, or normal.", mapOf("mode" to ("string" to "silent, vibrate, or normal")), listOf("mode")))
+        put(decl("take_system_screenshot", "Save a system screenshot to the device gallery (Android 9+)."))
+        put(decl("play_internal_music", "Play local music in shuffle mode or matching a query.", mapOf("query" to ("string" to "Optional song/artist filter"))))
+        put(decl("stop_internal_music", "Stop local music playback."))
     }
 
     suspend fun executeTool(name: String, args: JSONObject): ToolExecutionResult {
@@ -459,6 +464,11 @@ class ToolRegistry(
                 "set_brightness" -> ToolExecutionResult(deviceControlTool.setBrightness(args.getInt("level")))
                 "set_media_volume" -> ToolExecutionResult(deviceControlTool.setMediaVolume(args.getInt("percent")))
                 "open_wifi_settings" -> ToolExecutionResult(deviceControlTool.openWifiPanel())
+                "open_bluetooth_settings" -> ToolExecutionResult(deviceControlTool.openBluetoothSettings())
+                "set_ringer_mode" -> ToolExecutionResult(deviceControlTool.setRingerMode(args.optString("mode", "normal")))
+                "take_system_screenshot" -> ToolExecutionResult(deviceControlTool.takeSystemScreenshot())
+                "play_internal_music" -> ToolExecutionResult(org.json.JSONObject().put("status", com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(context, args.optString("query", ""))))
+                "stop_internal_music" -> ToolExecutionResult(org.json.JSONObject().put("status", com.aiassistant.device.tools.InternalMusicPlayer.stop(context)))
                 else -> ToolExecutionResult(JSONObject().put("error", "Unknown tool: $name"))
             }
         } catch (e: Exception) {

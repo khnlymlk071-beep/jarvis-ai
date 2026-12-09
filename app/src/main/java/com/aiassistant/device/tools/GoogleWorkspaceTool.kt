@@ -111,6 +111,32 @@ class GoogleWorkspaceTool(
         }
     }
 
+    suspend fun listCloudCalendarEvents(maxResults: Int = 8): JSONObject = withContext(Dispatchers.IO) {
+        val token = requireToken()
+            ?: return@withContext JSONObject().put("error", "Missing Google OAuth Token in Settings.")
+        try {
+            val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(java.util.Date())
+            val url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${Uri.encode(nowIso)}&singleEvents=true&orderBy=startTime&maxResults=${maxResults.coerceIn(1, 15)}"
+            val req = Request.Builder().url(url).header("Authorization", "Bearer $token").build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext JSONObject().put("error", "Calendar error (${resp.code})")
+                val items = JSONObject(resp.body?.string().orEmpty()).optJSONArray("items") ?: JSONArray()
+                val out = JSONArray()
+                for (i in 0 until items.length()) {
+                    val ev = items.getJSONObject(i)
+                    val startObj = ev.optJSONObject("start")
+                    val whenStr = startObj?.optString("dateTime").orEmpty().ifBlank { startObj?.optString("date").orEmpty() }
+                    out.put(JSONObject().put("summary", ev.optString("summary", "(ללא כותרת)")).put("start", whenStr))
+                }
+                JSONObject().put("events", out)
+            }
+        } catch (e: Exception) {
+            JSONObject().put("error", e.message ?: "Calendar fetch failed")
+        }
+    }
+
     suspend fun searchGoogleContacts(query: String): JSONObject = withContext(Dispatchers.IO) {
         val token = requireToken()
             ?: return@withContext JSONObject().put("error", "Missing Google OAuth Token in Settings.")

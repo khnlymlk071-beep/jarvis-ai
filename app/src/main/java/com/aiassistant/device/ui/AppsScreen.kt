@@ -129,11 +129,85 @@ fun AppsScreen(
                 }
             }
 
+            // 2. Quick System Control Agent Card
+            var torchOn by remember { mutableStateOf(false) }
+            var sysStatus by remember { mutableStateOf("Wi-Fi, בלוטות', בהירות, שקט, צילום מסך ונעילה") }
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("שליטת מערכת מהירה", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(sysStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = {
+                                torchOn = !torchOn
+                                viewModel.sendMessage(if (torchOn) "הדלק פנס" else "כבה פנס")
+                                sysStatus = if (torchOn) "הפנס דולק" else "הפנס כבוי"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (torchOn) "כבה פנס" else "פנס") }
+                        FilledTonalButton(
+                            onClick = { viewModel.sendMessage("וויפי") },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Wi-Fi") }
+                        FilledTonalButton(
+                            onClick = { viewModel.sendMessage("בלוטות") },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("בלוטות'") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.sendMessage("צלם מסך")
+                                sysStatus = "בוצע צילום מסך"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("צלם מסך") }
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.sendMessage("מצב שקט")
+                                sysStatus = "הועבר למצב שקט"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("שקט") }
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.sendMessage("מצב רגיל")
+                                sysStatus = "הוחזר לצלצול רגיל"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("צלצול") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.sendMessage("הנמך בהירות")
+                                sysStatus = "בהירות הונמכה"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("בהירות -") }
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.sendMessage("הגבר בהירות")
+                                sysStatus = "בהירות הוגברה"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("בהירות +") }
+                        FilledTonalButton(
+                            onClick = { viewModel.sendMessage("נעל מסך") },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("נעל מסך") }
+                    }
+                }
+            }
+
             // 3. Built-in & External Specialist App Tiles
             Text("אפליקציות וכלים", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AppTileCard("חיפוש גוגל", "פנימי", Icons.Default.Search, Modifier.weight(1f)) {
-                    onNavigateToChat()
+                AppTileCard("גוגל החיצוני", "חיפוש מסך מלא", Icons.Default.Search, Modifier.weight(1f)) {
+                    viewModel.sendMessage("פתח גוגל")
                 }
                 AppTileCard("מנהל קבצים", "קטגוריות ואחסון", Icons.Default.Folder, Modifier.weight(1f)) {
                     onOpenFileManager()
@@ -143,12 +217,12 @@ fun AppsScreen(
                 AppTileCard("מפות ותחבורה 3D", "וייז + אוטובוסים", Icons.Default.LocationOn, Modifier.weight(1f)) {
                     onOpenMapsHub()
                 }
-                AppTileCard("יוטיוב", "בחלונית", Icons.Default.SmartDisplay, Modifier.weight(1f)) {
+                AppTileCard("יוטיוב", "מסך מלא", Icons.Default.SmartDisplay, Modifier.weight(1f)) {
                     viewModel.sendMessage("פתח יוטיוב")
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AppTileCard("טיקטוק", "בחלונית", Icons.Default.VideoLibrary, Modifier.weight(1f)) {
+                AppTileCard("טיקטוק", "מסך מלא", Icons.Default.VideoLibrary, Modifier.weight(1f)) {
                     viewModel.sendMessage("פתח טיקטוק")
                 }
                 AppTileCard("Play Store", "חנות", Icons.Default.Shop, Modifier.weight(1f)) {
