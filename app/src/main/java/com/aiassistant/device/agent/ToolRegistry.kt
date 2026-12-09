@@ -33,7 +33,7 @@ data class ToolExecutionResult(
 )
 
 class ToolRegistry(
-    context: Context,
+    private val context: Context,
     private val prefs: PreferencesManager,
     private val apiClient: GeminiApiClient,
     private val memoryManager: MemoryManager
@@ -346,10 +346,17 @@ class ToolRegistry(
         ), listOf("percent")))
         put(decl("open_wifi_settings", "Open the system Wi-Fi quick panel or settings."))
         put(decl("open_bluetooth_settings", "Open Bluetooth settings."))
-        put(decl("set_ringer_mode", "Set phone ringer mode: silent, vibrate, or normal.", mapOf("mode" to ("string" to "silent, vibrate, or normal")), listOf("mode")))
+        put(decl("set_ringer_mode", "Set phone ringer mode: silent, vibrate, or normal.", mapOf("mode" to prop("string", "silent, vibrate, or normal")), listOf("mode")))
         put(decl("take_system_screenshot", "Save a system screenshot to the device gallery (Android 9+)."))
-        put(decl("play_internal_music", "Play local music in shuffle mode or matching a query.", mapOf("query" to ("string" to "Optional song/artist filter"))))
+        put(decl("play_internal_music", "Play local music in shuffle mode or matching a query.", mapOf("query" to prop("string", "Optional song/artist filter"))))
         put(decl("stop_internal_music", "Stop local music playback."))
+        put(decl("triage_notifications", "Scan and prioritize recent notifications into urgent vs normal."))
+        put(decl("device_diagnostics", "Run full device diagnostics (battery, RAM, storage, network)."))
+        put(decl("daily_schedule_brief", "Fetch today's calendar events, Google Tasks, and urgent notifications in one call."))
+        put(decl("save_voice_note_task", "Save a summarized voice note / meeting recap to memory and Google Tasks.", mapOf(
+            "title" to prop("string", "Short task/note title"),
+            "summary" to prop("string", "Concise bullet summary and action items")
+        ), listOf("title", "summary")))
     }
 
     suspend fun executeTool(name: String, args: JSONObject): ToolExecutionResult {
@@ -469,6 +476,20 @@ class ToolRegistry(
                 "take_system_screenshot" -> ToolExecutionResult(deviceControlTool.takeSystemScreenshot())
                 "play_internal_music" -> ToolExecutionResult(org.json.JSONObject().put("status", com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(context, args.optString("query", ""))))
                 "stop_internal_music" -> ToolExecutionResult(org.json.JSONObject().put("status", com.aiassistant.device.tools.InternalMusicPlayer.stop(context)))
+                "triage_notifications" -> ToolExecutionResult(com.aiassistant.device.service.AssistantNotificationListenerService.triageNotifications())
+                "device_diagnostics" -> ToolExecutionResult(deviceControlTool.runDeviceDiagnostics())
+                "daily_schedule_brief" -> ToolExecutionResult(
+                    JSONObject()
+                        .put("calendar", calendarTool.listUpcomingEvents(1))
+                        .put("tasks", workspaceTool.listGoogleTasks())
+                        .put("notifications", com.aiassistant.device.service.AssistantNotificationListenerService.triageNotifications())
+                )
+                "save_voice_note_task" -> {
+                    val t = args.getString("title")
+                    val s = args.getString("summary")
+                    memoryManager.saveFact("note_${System.currentTimeMillis()}", "$t: $s")
+                    ToolExecutionResult(workspaceTool.createGoogleTask(t, s))
+                }
                 else -> ToolExecutionResult(JSONObject().put("error", "Unknown tool: $name"))
             }
         } catch (e: Exception) {

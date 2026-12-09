@@ -68,8 +68,8 @@ class JarvisBackgroundService : Service() {
 
         serviceScope.launch {
             while (isActive) {
-                if (prefs.apiKey.isBlank() || isForegroundMicBusy || VoiceManager.isSpeaking) {
-                    if (isForegroundMicBusy) voiceProfile.releaseContinuousRecorder()
+                if (isForegroundMicBusy || VoiceManager.isSpeaking) {
+                    if (isForegroundMicBusy) VoiceProfileManager.forceReleaseSharedRecorder()
                     delay(350)
                     continue
                 }
@@ -77,7 +77,7 @@ class JarvisBackgroundService : Service() {
                 val samples = try {
                     voiceProfile.recordUtteranceWithVad(
                         maxDurationMs = 60000,
-                        silenceTimeoutMs = 950,
+                        silenceTimeoutMs = 900,
                         shouldStop = { !isActive || isForegroundMicBusy || VoiceManager.isSpeaking }
                     )
                 } catch (_: Throwable) { null }
@@ -85,13 +85,27 @@ class JarvisBackgroundService : Service() {
                     delay(160)
                     continue
                 }
+                if (prefs.apiKey.isBlank()) {
+                    VoiceProfileManager.forceReleaseSharedRecorder()
+                    val spoken = listenOnceViaSpeechRecognizer().trim()
+                    val norm = spoken.lowercase().replace("'", "").replace("׳", "")
+                    if (norm.contains("גרוויס") || norm.contains("גארוויס") || norm.contains("jarvis")) {
+                        val ack = voiceManager.randomWakeAck(prefs.assistantName)
+                        val done = CompletableDeferred<Unit>()
+                        voiceManager.speak(ack) { done.complete(Unit) }
+                        done.await()
+                    }
+                    delay(200)
+                    continue
+                }
                 val wavB64 = Base64.encodeToString(voiceProfile.pcmToWavBytes(samples), Base64.NO_WRAP)
                 // Dedicated fast audio listener model (separate quota from main chat model)
+                val bgModel = if (prefs.modelName.contains("3.5")) "gemini-2.5-flash" else prefs.modelName.ifBlank { "gemini-2.5-flash" }
                 val res = engine.runAudioTurn(
                     wavBase64 = wavB64,
                     apiKey = prefs.apiKey,
-                    model = "gemini-3.5-flash-lite",
-                    systemPrompt = "אתה סוכן הקשבה חיצונית של ג'ארוויס. אם המשתמש פונה אליך או אומר פקודה (ג'ארוויס/פתח/שלח/חפש/צלם מסך/מה השעה/תדליק שיר), בצע מיד וענה בקצרה בעברית. אם זה רעש רקע או דיבור לא קשור החזר [SILENT].",
+                    model = bgModel,
+                    systemPrompt = "אתה סוכן הקשבה חיצונית של ג'ארוויס (גרוויס). אם המשתמש אומר 'היי גרוויס' / 'גרוויס' / 'ג'ארוויס' ענה בקצרה 'כן אדוני?'. אם הוא אומר פקודה (פתח אפליקציה/שלח הודעה/חפש/צלם מסך/מה השעה/תדליק שיר), בצע מיד וענה בקצרה בעברית. אם זה רעש רקע או דיבור לא קשור החזר [SILENT].",
                     requireConfirmationForSensitive = false,
                     maxSteps = 4,
                     onToolLog = { _, _, _, _ -> },

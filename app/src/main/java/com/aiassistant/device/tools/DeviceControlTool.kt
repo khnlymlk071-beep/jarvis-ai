@@ -160,6 +160,41 @@ class DeviceControlTool(private val context: Context) {
         }
     }
 
+    fun runDeviceDiagnostics(): JSONObject {
+        val out = JSONObject()
+        try {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            out.put("battery_percent", bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
+            out.put("is_charging", bm.isCharging)
+        } catch (_: Throwable) {}
+        try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            out.put("ram_free_mb", mi.availMem / (1024L * 1024L))
+            out.put("ram_total_mb", mi.totalMem / (1024L * 1024L))
+        } catch (_: Throwable) {}
+        try {
+            val stat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
+            val freeGb = (stat.availableBlocksLong * stat.blockSizeLong) / (1024.0 * 1024.0 * 1024.0)
+            val totalGb = (stat.blockCountLong * stat.blockSizeLong) / (1024.0 * 1024.0 * 1024.0)
+            out.put("storage_free_gb", "%.1f".format(freeGb))
+            out.put("storage_total_gb", "%.1f".format(totalGb))
+        } catch (_: Throwable) {}
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            val netType = when {
+                caps == null -> "offline"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                else -> "connected"
+            }
+            out.put("network", netType)
+        } catch (_: Throwable) {}
+        return out
+    }
+
     fun takeSystemScreenshot(): JSONObject {
         val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
             ?: return JSONObject().put("error", "Accessibility service is not enabled.")

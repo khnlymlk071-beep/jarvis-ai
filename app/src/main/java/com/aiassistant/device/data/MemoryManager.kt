@@ -7,13 +7,34 @@ class MemoryManager(context: Context) {
     private val telemetryPrefs = context.getSharedPreferences("jarvis_telemetry_store", Context.MODE_PRIVATE)
 
     fun logAgentEvent(agent: String, detail: String) {
-        val prev = telemetryPrefs.getString("events", "") ?: ""
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val key = "events_$today"
+        val prev = telemetryPrefs.getString(key, "") ?: ""
         val ts = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-        val lines = (prev.lines().filter { it.isNotBlank() } + "[$ts] $agent: ${detail.take(140)}").takeLast(30)
-        telemetryPrefs.edit().putString("events", lines.joinToString("\n")).apply()
+        val lines = (prev.lines().filter { it.isNotBlank() } + "[$ts] $agent: ${detail.take(140)}").takeLast(60)
+        telemetryPrefs.edit().putString(key, lines.joinToString("\n")).apply()
     }
 
-    fun getDailyTelemetry(): String = telemetryPrefs.getString("events", "") ?: ""
+    fun getDailyTelemetry(): String {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        return telemetryPrefs.getString("events_$today", "") ?: ""
+    }
+
+    fun logDailyConversation(speaker: String, text: String) {
+        val clean = text.trim().replace("\n", " ").take(220)
+        if (clean.isBlank()) return
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val key = "conv_$today"
+        val prev = telemetryPrefs.getString(key, "") ?: ""
+        val ts = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+        val lines = (prev.lines().filter { it.isNotBlank() } + "[$ts] $speaker: $clean").takeLast(50)
+        telemetryPrefs.edit().putString(key, lines.joinToString("\n")).apply()
+    }
+
+    fun getDailyConversations(): String {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        return telemetryPrefs.getString("conv_$today", "") ?: ""
+    }
 
     fun saveMacro(triggerPhrase: String, toolName: String, argsJson: String) {
         val key = "macro_" + triggerPhrase.trim().lowercase().hashCode()

@@ -131,7 +131,8 @@ class DailyCouncilReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val telemetry = memory.getDailyTelemetry().ifBlank { "No major errors logged today." }
-                val prompt = "DAILY 22:00-22:15 AGENT COUNCIL MEETING. Participants: Lead Architect (Gemini Pro), Speech-to-Text Converter Agent, 10 App Specialist Agents (YouTube, TikTok, DDMusic, Google Chat, Files, Play Store, Maps, Google, Settings), and Split-Screen Agent. Telemetry: $telemetry. Saved playbooks: ${memory.getAllFactsFormatted()}. Simulate a roundtable where each active agent reports what worked, what felt slow or failed today, and synthesize concrete improved agent rules in Hebrew."
+                val convs = memory.getDailyConversations().ifBlank { "No conversations logged today." }
+                val prompt = "DAILY 22:00-22:15 AGENT COUNCIL MEETING. Each agent MUST report the history of its own area of responsibility today: (1) Gemini Conversation Agent reports ALL user<->J.A.R.V.I.S. conversations today: [$convs]. (2) Speech-to-Text Agent, 10 App Specialist Agents (YouTube, TikTok, DDMusic, Google Chat, Files, Play Store, Maps, Google, Settings), and Split-Screen Agent report what succeeded, felt slow, or failed today: [$telemetry]. Saved playbooks: ${memory.getAllFactsFormatted()}. Cross-reference conversations + agent telemetry ('1 + 1') and synthesize concrete improved rules for tomorrow in Hebrew."
                 val contents = org.json.JSONArray().put(org.json.JSONObject().apply {
                     put("role", "user")
                     put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))

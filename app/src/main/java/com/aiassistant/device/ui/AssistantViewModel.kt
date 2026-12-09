@@ -129,8 +129,26 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val rxReturnTarget: Regex = Regex("(?:ואז|ו)?(?:חזור|תחזור)\\s+(?:ל|אל\\s+)?(.+)$")
     private val rxAppQuery: Regex = Regex("(?:וחפש|תחפש|חפש|ותקליד|תקליד|הקלד)\\s+(.+)$")
 
+    private var lowBatteryWarned = false
     init {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { apiClient.preWarm(); voiceManager.preWarmCommonPhrases() }
+        viewModelScope.launch {
+            while (true) {
+                try {
+                    val bm = getApplication<Application>().getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+                    val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    if (pct in 1..14 && !bm.isCharging && !lowBatteryWarned) {
+                        lowBatteryWarned = true
+                        val warn = "התראת מערכת, אדוני: הסוללה ירדה ל-${pct}%. מומלץ לחבר למטען."
+                        _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = warn)
+                        if (prefs.autoSpeakResponses) voiceManager.speak(warn)
+                    } else if (pct >= 20 || bm.isCharging) {
+                        lowBatteryWarned = false
+                    }
+                } catch (_: Throwable) {}
+                kotlinx.coroutines.delay(180_000L)
+            }
+        }
         try {
             val app = getApplication<Application>()
             if (SpeechRecognizer.isRecognitionAvailable(app)) {
@@ -346,6 +364,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             viewModelScope.launch { captureAndProcessOnce() }
             return
         }
+        com.aiassistant.device.service.JarvisBackgroundService.isForegroundMicBusy = true
+        com.aiassistant.device.voice.VoiceProfileManager.forceReleaseSharedRecorder()
         _isListening.value = true
         try {
             val sr = preWarmedRecognizer?.also { preWarmedRecognizer = null } ?: SpeechRecognizer.createSpeechRecognizer(app)
@@ -376,8 +396,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 320L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 280L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 220L)
             }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -388,7 +408,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         rmsSilenceJob?.cancel()
                     } else if (hasSpoken && rmsdB < 1.8f && (rmsSilenceJob == null || rmsSilenceJob?.isActive != true)) {
                         rmsSilenceJob = viewModelScope.launch {
-                            delay(620)
+                            delay(380)
                             if (!finalized && hasSpoken) {
                                 try { sr.stopListening() } catch (_: Throwable) {}
                             }
@@ -522,7 +542,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val trimmed = text.trim()
         if (trimmed.isEmpty() || _isRunning.value) return
 
-        if (trimmed.equals(prefs.assistantName, ignoreCase = true)) {
+        val wakeNorm = trimmed.lowercase().replace("'", "").replace("׳", "").replace(".", "").trim()
+        val isWakeOnly = trimmed.equals(prefs.assistantName, ignoreCase = true) ||
+            wakeNorm in setOf("גרוויס", "גארוויס", "היי גרוויס", "היי גארוויס", "שלום גרוויס", "שלום גארוויס", "jarvis", "hey jarvis", "hi jarvis")
+        if (isWakeOnly) {
             _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = trimmed)
             val ack = voiceManager.randomWakeAck(prefs.assistantName)
             _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = ack)
@@ -530,6 +553,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = trimmed)
+        memoryManager.logDailyConversation("אדוני", trimmed)
         val fastReply = tryLocalInstantAction(trimmed)
         if (fastReply != null) {
             _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = fastReply)
@@ -684,6 +708,33 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun tryLocalInstantAction(input: String): String? {
         val q = input.trim().lowercase()
+        if (q.contains("פרוטוקול יציאה")) {
+            val bm = getApplication<Application>().getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+            val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            val nowStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+            requestedTab.value = 4
+            return "פרוטוקול יציאה הופעל, אדוני. השעה $nowStr, סוללה ${pct}%. פותח מפת ניווט ואוטובוסים."
+        }
+        if (q.contains("פרוטוקול לילה") || q == "מצב לילה") {
+            voiceManager.stopSpeaking()
+            try {
+                val am = getApplication<Application>().getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0)
+            } catch (_: Throwable) {}
+            return "פרוטוקול לילה הופעל, אדוני. המדיה הושתקה וישיבת הסוכנים מוכנה ל-22:00."
+        }
+        if (q.contains("פרוטוקול נסיעה")) {
+            requestedTab.value = 4
+            return "פרוטוקול נסיעה הופעל, אדוני. מפת התלת-ממד מוכנה לדרך."
+        }
+        if (q.contains("מצב מעבדה") || q.contains("פרוטוקול מעבדה") || q.contains("שיחה רציפה")) {
+            setChatMode(2)
+            return "מצב מעבדה הופעל, אדוני. אני מאזין ברצף — דבר חופשי."
+        }
+        if (q.contains("בדיקת מערכת") || q.contains("דיאגנוסטיקה") || q.contains("דוח נזקים")) {
+            val d = com.aiassistant.device.tools.DeviceControlTool(getApplication()).runDeviceDiagnostics()
+            return "דוח מערכת, אדוני: סוללה ${d.optInt("battery_percent")}% | RAM פנוי ${d.optLong("ram_free_mb")}MB מתוך ${d.optLong("ram_total_mb")}MB | אחסון פנוי ${d.optString("storage_free_gb")}GB | רשת: ${d.optString("network")}."
+        }
         val appAliases = mapOf(
             "יוטיוב" to "YouTube", "youtube" to "YouTube",
             "וואטסאפ" to "WhatsApp", "ווטסאפ" to "WhatsApp", "whatsapp" to "WhatsApp",
@@ -847,20 +898,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     val fgAgeMs = System.currentTimeMillis() - com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundTimestampMs
                     val autoReturnPkg = if (fgAgeMs in 0..20_000L) com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundPackage else null
                     val targetAppForSend = if (isTikTokSend) "TikTok" else "Chat"
-                    if (!isTikTokSend && !autoReturnPkg.isNullOrBlank()) {
-                        com.aiassistant.device.tools.AppLauncherTool(getApplication()).launchInSmallWindow("Chat")
-                    } else {
-                        toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", targetAppForSend))
-                    }
+                    toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", targetAppForSend))
                     val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                     if (acc != null) {
                         val expectedPkg = if (isTikTokSend) "com.zhiliaoapp.musically" else "com.google.android.apps.dynamite"
-                        for (waitPkg in 0 until 20) {
+                        for (waitPkg in 0 until 25) {
                             if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
-                            kotlinx.coroutines.delay(60)
+                            kotlinx.coroutines.delay(80)
                         }
-                        acc.moveCurrentAppToFreeform(targetAppForSend)
-                        kotlinx.coroutines.delay(250)
+                        kotlinx.coroutines.delay(300)
                         if (isTikTokSend) {
                             kotlinx.coroutines.delay(300)
                             val inboxLabels = listOf("תיבת דואר", "דואר נכנס", "הודעות", "Inbox", "Messages")
@@ -897,11 +943,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
                                 !acc.clickNodeByText("Search", skipEditable = false).has("error")
                             if (searchClicked) {
-                                kotlinx.coroutines.delay(280)
+                                kotlinx.coroutines.delay(180)
                                 acc.typeIntoFocusedOrEditable(targetName, submitSearch = true)
-                                kotlinx.coroutines.delay(320)
+                                kotlinx.coroutines.delay(200)
                                 for (attempt in 0 until 12) {
-                                    kotlinx.coroutines.delay(140)
+                                    kotlinx.coroutines.delay(90)
                                     if (acc.clickContactResultBelowSearch(targetName)) {
                                         clickedName = targetName
                                         finalBody = msgBody
@@ -912,8 +958,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         finalBody = msgBody
                                         break
                                     }
-                                    if (attempt == 3) {
-                                        // Hide soft keyboard so the Freeform window has room to show contact results!
+                                    if (attempt == 2) {
+                                        acc.scrollForwardInPackage("dynamite")
+                                        kotlinx.coroutines.delay(180)
+                                    }
+                                    if (attempt == 4) {
                                         acc.performGlobal("back")
                                         kotlinx.coroutines.delay(220)
                                     }
@@ -935,7 +984,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             var readyToType = false
                             for (w in 0 until 22) {
                                 kotlinx.coroutines.delay(90)
-                                if (acc.hasBottomMessageBox() || acc.hasEditableField()) {
+                                if (acc.hasBottomMessageBox()) {
                                     readyToType = true
                                     break
                                 }
@@ -944,11 +993,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 }
                             }
                             if (readyToType) {
-                                kotlinx.coroutines.delay(140)
+                                kotlinx.coroutines.delay(80)
                                 acc.typeIntoFocusedOrEditable(finalBody, submitSearch = true, bottomOnly = true)
-                                kotlinx.coroutines.delay(200)
+                                kotlinx.coroutines.delay(120)
                                 if (!acc.clickBottomSendButton()) {
                                     acc.tapNextToBottomBox()
+                                }
+                                kotlinx.coroutines.delay(180)
+                                if (!isTikTokSend && !autoReturnPkg.isNullOrBlank()) {
+                                    acc.moveCurrentAppToFreeform("Chat")
                                 }
                             }
                         }
@@ -1161,8 +1214,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
-        if (q.startsWith("פתח ") || q.startsWith("תפתח ") || q.startsWith("הפעל ") || q.startsWith("open ")) {
-            val rawTarget = q.removePrefix("פתח ").removePrefix("תפתח ").removePrefix("הפעל ").removePrefix("open ").removePrefix("את ").trim()
+        val cleanOpenQ = cleanMsgInput.removePrefix("היי ").removePrefix("ג'רוויס ").removePrefix("גרוויס ").removePrefix("ג'ארוויס ").trim()
+        if (cleanOpenQ.startsWith("פתח ") || cleanOpenQ.startsWith("תפתח ") || cleanOpenQ.startsWith("לפתוח ") || cleanOpenQ.startsWith("הפעל ") || cleanOpenQ.startsWith("תפעיל ") || cleanOpenQ.startsWith("open ")) {
+            val rawTarget = cleanOpenQ
+                .removePrefix("תפתח ")
+                .removePrefix("פתח ")
+                .removePrefix("לפתוח ")
+                .removePrefix("תפעיל ")
+                .removePrefix("הפעל ")
+                .removePrefix("open ")
+                .removePrefix("לי ")
+                .removePrefix("את ")
+                .trim()
             val mapped = appAliases.entries.sortedByDescending { it.key.length }.firstOrNull { rawTarget.contains(it.key) }?.value ?: rawTarget
             if (mapped.isNotBlank()) {
                 if (mapped == "Chat") {
@@ -1587,7 +1650,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 "פותח אפליקציות אחרונות, אדוני."
             }
             q.contains("טיימר") -> {
-                val numMatch = Regex("(\d+)").find(q)
+                val numMatch = Regex("(\\d+)").find(q)
                 val valNum = numMatch?.groupValues?.get(1)?.toIntOrNull()
                 if (valNum != null && valNum > 0) {
                     val secs = if (q.contains("שני")) valNum else if (q.contains("שע")) valNum * 3600 else valNum * 60
@@ -1599,7 +1662,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 } else null
             }
             q.contains("שעון מעורר") || q.contains("תעיר אותי ב") -> {
-                val timeMatch = Regex("(\d{1,2})[:.](\d{2})").find(q)
+                val timeMatch = Regex("(\\d{1,2})[:.](\\d{2})").find(q)
                 if (timeMatch != null) {
                     val h = timeMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: 7
                     val m = timeMatch.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
@@ -1717,7 +1780,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
             q.startsWith("כמה זה ") -> {
                 val expr = q.removePrefix("כמה זה ").replace("כפול", "*").replace("חלקי", "/").replace("פלוס", "+").replace("ועוד", "+").replace("פחות", "-").replace("מינוס", "-").trim()
-                val m = Regex("^(-?\d+(?:\.\d+)?)\s*([+\-*/xX])\s*(-?\d+(?:\.\d+)?)$").find(expr)
+                val m = Regex("^(-?\\d+(?:\\.\\d+)?)\\s*([+\\-*/xX])\\s*(-?\\d+(?:\\.\\d+)?)$").find(expr)
                 if (m != null) {
                     val a = m.groupValues[1].toDoubleOrNull()
                     val op = m.groupValues[2]
@@ -1748,10 +1811,25 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun triggerAgentCouncilNow() {
-        val telemetry = memoryManager.getDailyTelemetry().ifBlank { "אין שגיאות רשומות היום." }
+        val telemetry = memoryManager.getDailyTelemetry().ifBlank { "אין שגיאות טכניות רשומות היום." }
+        val convs = memoryManager.getDailyConversations().ifBlank { "אין שיחות מתועדות עדיין היום." }
         sendMessage(
-            "כנס עכשיו ישיבת סוכנים (כמו ישיבת 22:00–22:15): שמע דיווח קצר מכל סוכן פעיל (ממיר דיבור, 10 סוכני האפליקציות, סוכן Google Chat, וסוכן מסך מפוצל) על עבודתו היום לפי הנתונים ($telemetry), נהל דיון ביניהם, ושמור ב-save_memory כללים משופרים למחר."
+            "כנס עכשיו ישיבת סוכנים: כל סוכן ימסור את היסטוריית האחריות שלו מהיום — סוכן ג'מיני יציג את כל השיחות שהיו היום עם המשתמש ($convs), וממיר הדיבור, 10 סוכני האפליקציות, סוכן Google Chat, הניווט והמסך המפוצל ידווחו מה עבד ומה נתקע ($telemetry). הצליבו את המידע ('אחד ועוד אחד'), הפיקו לקחים לשיפור ושמרו ב-save_memory למחר."
         )
+    }
+
+    val requestedTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+    private var departureAlertJob: kotlinx.coroutines.Job? = null
+    fun scheduleDepartureReminder(destName: String, departTimeMillis: Long) {
+        val waitMs = departTimeMillis - System.currentTimeMillis()
+        if (waitMs !in 10_000L..43_200_000L) return
+        departureAlertJob?.cancel()
+        departureAlertJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(waitMs)
+            val msg = "התראת יציאה, אדוני: הגיע הזמן לצאת לכיוון $destName כדי להגיע בזמן."
+            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = msg)
+            voiceManager.speak(msg)
+        }
     }
 
     fun triggerMorningBriefing() {
