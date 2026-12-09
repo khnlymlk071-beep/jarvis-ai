@@ -7,6 +7,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -88,7 +92,7 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
                                 color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
                                 modifier = androidx.compose.ui.Modifier
                                     .weight(1f)
-                                    .clickable { selectedTab = 1; appsSubScreen = "music" }
+                                    .clickable { selectedTab = 6 }
                             )
                             androidx.compose.material3.IconButton(onClick = { com.aiassistant.device.tools.InternalMusicPlayer.previous(ctx) }) {
                                 Text("⏮")
