@@ -317,36 +317,50 @@ private fun NativeComposeMap(
         return (1.0 - kotlin.math.ln(kotlin.math.tan(rad) + 1.0 / kotlin.math.cos(rad)) / Math.PI) / 2.0 * (1 shl z)
     }
 
+    var mapStatus by remember { mutableStateOf("") }
     LaunchedEffect(centerLat, centerLon, zoom) {
         val cx = lon2x(centerLon, zoom).toInt()
         val cy = lat2y(centerLat, zoom).toInt()
         val maxN = 1 shl zoom
-        scope.launch(Dispatchers.IO) {
-            for (dx in -2..2) {
+        withContext(Dispatchers.IO) {
+            val jobs = mutableListOf<kotlinx.coroutines.Deferred<Boolean>>()
+            for (dx in -1..1) {
                 for (dy in -1..1) {
                     val tx = ((cx + dx) % maxN + maxN) % maxN
                     val ty = cy + dy
                     if (ty < 0 || ty >= maxN) continue
                     val key = "$zoom/$tx/$ty"
                     if (tileBitmapCache.get(key) != null) continue
-                    val urls = listOf(
-                        "https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png",
-                        "https://tile.openstreetmap.org/$zoom/$tx/$ty.png"
-                    )
-                    for (u in urls) {
-                        try {
-                            val req = Request.Builder().url(u).header("User-Agent", "JarvisAndroidAssistant/1.0").build()
-                            val bytes = mapHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null }
-                            if (bytes != null && bytes.isNotEmpty()) {
-                                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                if (bmp != null) {
-                                    tileBitmapCache.put(key, bmp.asImageBitmap())
-                                    withContext(Dispatchers.Main) { tileTick++ }
-                                    break
+                    jobs.add(kotlinx.coroutines.async {
+                        val urls = listOf(
+                            "https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png",
+                            "https://b.basemaps.cartocdn.com/rastertiles/voyager/$zoom/$tx/$ty.png",
+                            "https://tile.openstreetmap.org/$zoom/$tx/$ty.png"
+                        )
+                        var loaded = false
+                        for (u in urls) {
+                            try {
+                                val req = Request.Builder().url(u).header("User-Agent", "JarvisMapClient/1.0").build()
+                                val bytes = mapHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null }
+                                if (bytes != null && bytes.isNotEmpty()) {
+                                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                    if (bmp != null) {
+                                        tileBitmapCache.put(key, bmp.asImageBitmap())
+                                        withContext(Dispatchers.Main) { tileTick++ }
+                                        loaded = true
+                                        break
+                                    }
                                 }
-                            }
-                        } catch (_: Throwable) {}
-                    }
+                            } catch (_: Throwable) {}
+                        }
+                        loaded
+                    })
+                }
+            }
+            if (jobs.isNotEmpty()) {
+                val results = jobs.map { it.await() }
+                withContext(Dispatchers.Main) {
+                    mapStatus = if (results.any { it }) "" else "אופליין"
                 }
             }
         }
@@ -354,6 +368,7 @@ private fun NativeComposeMap(
 
     androidx.compose.foundation.layout.Box(
         modifier = modifier
+            .clipToBounds()
             .background(androidx.compose.ui.graphics.Color(0xFF0B1221))
             .pointerInput(zoom) {
                 detectDragGestures { change, dragAmount ->
@@ -426,7 +441,7 @@ private fun NativeComposeMap(
                 .padding(8.dp)
         ) {
             Text(
-                text = "%.4f, %.4f | Z%d".format(centerLat, centerLon, zoom),
+                text = if (mapStatus.isNotBlank()) "%.4f, %.4f | %s".format(centerLat, centerLon, mapStatus) else "%.4f, %.4f | Z%d".format(centerLat, centerLon, zoom),
                 color = androidx.compose.ui.graphics.Color(0xFF00E5FF),
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)

@@ -227,18 +227,40 @@ class AssistantAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         val win = getWindowBounds()
         val bottom = findLastEditable(root) ?: return
-        val rect = Rect()
-        bottom.getBoundsInScreen(rect)
+        val editRect = Rect()
+        bottom.getBoundsInScreen(editRect)
         val isRtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+        // Look for clickable icon button on the send side of the bottom EditText
+        val sendIcon = findClickableNearY(root, editRect.centerY(), editRect, isRtl)
+        if (sendIcon != null) {
+            clickOrTapNode(sendIcon)
+            return
+        }
         val targetX = if (isRtl) (win.left + win.width() * 0.08f) else (win.right - win.width() * 0.08f)
-        tapAt(targetX, rect.centerY().toFloat())
+        tapAt(targetX, editRect.centerY().toFloat())
+    }
+
+    private fun findClickableNearY(node: AccessibilityNodeInfo, targetY: Int, editRect: Rect, isRtl: Boolean): AccessibilityNodeInfo? {
+        if (node.isClickable && !node.isEditable) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            if (kotlin.math.abs(r.centerY() - targetY) < 70 && r.width() in 24..180) {
+                if (isRtl && r.centerX() < editRect.left) return node
+                if (!isRtl && r.centerX() > editRect.right) return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { c -> findClickableNearY(c, targetY, editRect, isRtl)?.let { return it } }
+        }
+        return null
     }
 
     fun clickContactResultBelowSearch(query: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val win = getWindowBounds()
-        val minY = (win.top + win.height() * 0.26f).toInt()
-        val node = findBottomNodeByText(root, query, minY) ?: return false
+        val minY = (win.top + win.height() * 0.22f).toInt()
+        val maxY = (win.top + win.height() * 0.85f).toInt()
+        val node = findContactRowNode(root, query, minY, maxY) ?: return false
         var clickable: AccessibilityNodeInfo? = node
         while (clickable != null && !clickable.isClickable) {
             clickable = clickable.parent
@@ -248,6 +270,27 @@ class AssistantAccessibilityService : AccessibilityService() {
         }
         clickOrTapNode(node)
         return true
+    }
+
+    private fun findContactRowNode(node: AccessibilityNodeInfo, query: String, minY: Int, maxY: Int): AccessibilityNodeInfo? {
+        if (!node.isEditable) {
+            val text = node.text?.toString().orEmpty()
+            val desc = node.contentDescription?.toString().orEmpty()
+            val combined = "$text $desc"
+            if (combined.contains(query, ignoreCase = true) &&
+                !combined.contains("חפש", ignoreCase = true) &&
+                !combined.contains("search", ignoreCase = true) &&
+                !combined.contains("בהודעות", ignoreCase = true)
+            ) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (r.centerY() in minY..maxY) return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { c -> findContactRowNode(c, query, minY, maxY)?.let { return it } }
+        }
+        return null
     }
 
     fun clickLinkBelowSearchBar(query: String): Boolean {

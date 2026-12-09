@@ -361,9 +361,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 _isListening.value = false
                 com.aiassistant.device.service.JarvisBackgroundService.isForegroundMicBusy = false
                 _dictationText.value = ""
-                try { sr.destroy() } catch (_: Throwable) {}
                 if (text.isNotBlank()) sendMessage(text)
                 viewModelScope.launch {
+                    try { sr.destroy() } catch (_: Throwable) {}
                     delay(120)
                     preWarmRecognizer()
                 }
@@ -373,8 +373,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 240L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 160L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 320L)
             }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -385,7 +385,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         rmsSilenceJob?.cancel()
                     } else if (hasSpoken && rmsdB < 1.8f && (rmsSilenceJob == null || rmsSilenceJob?.isActive != true)) {
                         rmsSilenceJob = viewModelScope.launch {
-                            delay(180)
+                            delay(620)
                             if (!finalized && hasSpoken) {
                                 try { sr.stopListening() } catch (_: Throwable) {}
                             }
@@ -405,8 +405,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         lastPartial = partial
                         _dictationText.value = partial
                         silenceJob?.cancel()
+                        val wordCount = partial.split(rxWhitespace).count { it.isNotBlank() }
+                        val waitMs = if (wordCount >= 2) 450L else 850L
                         silenceJob = viewModelScope.launch {
-                            delay(130)
+                            delay(waitMs)
                             if (!finalized && lastPartial.isNotBlank()) {
                                 finalizeSpoken(lastPartial)
                             }
@@ -891,6 +893,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     }
                                     if (targetName != words[0] && acc.clickContactResultBelowSearch(words[0])) {
                                         clickedName = words[0]
+                                        finalBody = msgBody
+                                        break
+                                    }
+                                    if (attempt == 8) {
+                                        val wb = acc.getWindowBounds()
+                                        acc.tapAt(wb.centerX().toFloat(), wb.top + wb.height() * 0.34f)
+                                        clickedName = targetName
                                         finalBody = msgBody
                                         break
                                     }
