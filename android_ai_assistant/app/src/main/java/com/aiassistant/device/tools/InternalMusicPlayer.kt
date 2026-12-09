@@ -187,7 +187,22 @@ object InternalMusicPlayer {
     private fun ensureMediaSession(context: Context) {
         if (mediaSession != null) return
         val appCtx = context.applicationContext
+        val mbIntent = android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON).apply {
+            component = android.content.ComponentName(appCtx, MusicNotificationReceiver::class.java)
+        }
+        val mbFlags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
+        } else {
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val mbPi = android.app.PendingIntent.getBroadcast(appCtx, 705, mbIntent, mbFlags)
         mediaSession = android.media.session.MediaSession(appCtx, "JarvisMusicSession").apply {
+            @Suppress("DEPRECATION")
+            setFlags(
+                android.media.session.MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                android.media.session.MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+            )
+            setMediaButtonReceiver(mbPi)
             setCallback(object : android.media.session.MediaSession.Callback() {
                 override fun onPlay() { resume(appCtx) }
                 override fun onPause() { pause(appCtx) }
@@ -234,12 +249,60 @@ object InternalMusicPlayer {
                     return super.onMediaButtonEvent(mediaButtonIntent)
                 }
             })
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
             isActive = true
         }
     }
 
+    internal fun handleMediaKey(context: Context, keyCode: Int): Boolean {
+        val appCtx = context.applicationContext
+        when (keyCode) {
+            android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { next(appCtx); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { previous(appCtx); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> { resume(appCtx); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { pause(appCtx); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_STOP -> { stop(appCtx); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
+                val now = System.currentTimeMillis()
+                if (now - lastHeadsetTapMs < 450L) headsetTapCount++ else headsetTapCount = 1
+                lastHeadsetTapMs = now
+                headsetRunnable?.let { headsetHandler.removeCallbacks(it) }
+                val r = Runnable {
+                    when (headsetTapCount) {
+                        1 -> if (isPlayingNow) pause(appCtx) else resume(appCtx)
+                        2 -> next(appCtx)
+                        else -> previous(appCtx)
+                    }
+                    headsetTapCount = 0
+                }
+                headsetRunnable = r
+                headsetHandler.postDelayed(r, 360L)
+                return true
+            }
+        }
+        return false
+    }
+
     private fun updateMediaSessionState(context: Context, state: Int) {
         try {
+            if (state == android.media.session.PlaybackState.STATE_PLAYING) {
+                val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build()
+                        )
+                        .build()
+                    am.requestAudioFocus(req)
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.requestAudioFocus(null, android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.AUDIOFOCUS_GAIN)
+                }
+            }
             ensureMediaSession(context)
             val actions = android.media.session.PlaybackState.ACTION_PLAY or
                 android.media.session.PlaybackState.ACTION_PAUSE or
@@ -338,6 +401,17 @@ object InternalMusicPlayer {
 class MusicNotificationReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: android.content.Intent?) {
         when (intent?.action) {
+            android.content.Intent.ACTION_MEDIA_BUTTON -> {
+                val ev = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(android.content.Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(android.content.Intent.EXTRA_KEY_EVENT)
+                }
+                if (ev != null && ev.action == android.view.KeyEvent.ACTION_DOWN) {
+                    InternalMusicPlayer.handleMediaKey(context, ev.keyCode)
+                }
+            }
             "JARVIS_MUSIC_PREV" -> InternalMusicPlayer.previous(context)
             "JARVIS_MUSIC_NEXT" -> InternalMusicPlayer.next(context)
             "JARVIS_MUSIC_PAUSE" -> InternalMusicPlayer.pause(context)

@@ -56,6 +56,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+    private val _liveStatus = MutableStateFlow<String?>(null)
+    val liveStatus: StateFlow<String?> = _liveStatus.asStateFlow()
+
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
 
@@ -576,6 +579,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 maxSteps = chosenMaxSteps,
                 requireConfirmationForSensitive = prefs.requireConfirmationForSensitiveTools,
                 onToolLog = { toolName, args, output, isError ->
+                    _liveStatus.value = when (toolName) {
+                        "web_search", "web_search_grounding" -> "🔍 מחפש באינטרנט..."
+                        "gmail_search", "gmail_read" -> "📧 קורא Gmail..."
+                        "drive_search" -> "☁️ בודק Google Drive..."
+                        "calendar_list" -> "📅 בודק יומן..."
+                        else -> "⚙️ מבצע: $toolName..."
+                    }
                     _messages.value = _messages.value + ChatMessage(
                         role = MessageRole.TOOL_LOG,
                         text = output,
@@ -591,6 +601,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     deferred.await()
                 }
             )
+            _liveStatus.value = null
             _isRunning.value = false
             handleAgentResult(result, spokenInput = false)
         }
@@ -876,14 +887,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             }
                         }
                         if (clickedName == null) {
-                            val searchClicked = !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("Search", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("New chat", skipEditable = false).has("error")
+                            val searchClicked = !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("New chat", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("Search", skipEditable = false).has("error")
                             if (searchClicked) {
-                                kotlinx.coroutines.delay(250)
-                                acc.typeIntoFocusedOrEditable(targetName)
-                                kotlinx.coroutines.delay(250)
+                                kotlinx.coroutines.delay(280)
+                                acc.typeIntoFocusedOrEditable(targetName, submitSearch = true)
+                                kotlinx.coroutines.delay(320)
                                 for (attempt in 0 until 12) {
                                     kotlinx.coroutines.delay(140)
                                     if (acc.clickContactResultBelowSearch(targetName)) {
@@ -896,9 +907,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         finalBody = msgBody
                                         break
                                     }
-                                    if (attempt == 8) {
+                                    if (attempt == 5) {
                                         val wb = acc.getWindowBounds()
-                                        acc.tapAt(wb.centerX().toFloat(), wb.top + wb.height() * 0.34f)
+                                        acc.swipe(wb.centerX().toFloat(), wb.top + wb.height() * 0.78f, wb.centerX().toFloat(), wb.top + wb.height() * 0.35f)
+                                    }
+                                    if (attempt == 9) {
+                                        val wb = acc.getWindowBounds()
+                                        acc.tapAt(wb.centerX().toFloat(), wb.top + wb.height() * 0.65f)
                                         clickedName = targetName
                                         finalBody = msgBody
                                         break
@@ -1058,7 +1073,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             "YouTube" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
                             "GoogleExternal", "Chrome" -> runExternalGoogleSearch(searchQuery)
                             "Google" -> {
+                                _liveStatus.value = "🔍 מחפש בגוגל: $searchQuery..."
                                 val webRes = toolRegistry.executeTool("web_search", org.json.JSONObject().put("query", searchQuery))
+                                _liveStatus.value = null
                                 _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = webRes.json.optString("summary", webRes.json.toString().take(900)))
                             }
                             "Maps" -> toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "geo:0,0?q=$enc"))
@@ -1340,6 +1357,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     .trim()
                 if (dest.isNotBlank()) {
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        _liveStatus.value = "🗺️ מחשב מסלול אל $dest..."
                         val lm = getApplication<Application>().getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
                         @Suppress("MissingPermission")
                         val loc = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
@@ -1371,6 +1389,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         } else {
                             "לא הצלחתי לאתר את היעד '$dest'."
                         }
+                        _liveStatus.value = null
                         _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = replyMsg)
                         if (prefs.autoSpeakResponses) voiceManager.speak(replyMsg)
                     }
@@ -1607,6 +1626,84 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     "מחייג אל $target, אדוני."
                 } else null
+            }
+            q.contains("מייל אחרון") || q.contains("מיילים") || q.contains("בדוק ג'ימייל") || q.contains("בדוק גימייל") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    _liveStatus.value = "📧 בודק Gmail בענן..."
+                    val gwt = com.aiassistant.device.tools.GoogleWorkspaceTool(getApplication(), prefs)
+                    val res = gwt.searchGmail("", 5)
+                    _liveStatus.value = null
+                    val msg = if (res.has("error")) {
+                        "כדי לקרוא מיילים ישירות כאן, הדבק טוקן Google OAuth בהגדרות (חינם וללא אשראי)."
+                    } else {
+                        val arr = res.optJSONArray("messages")
+                        if (arr == null || arr.length() == 0) "לא נמצאו מיילים חדשים."
+                        else buildString {
+                            appendLine("מיילים אחרונים:")
+                            for (i in 0 until arr.length().coerceAtMost(5)) {
+                                val m = arr.getJSONObject(i)
+                                val hdrs = m.optJSONArray("headers")
+                                var subj = "(ללא נושא)"
+                                var from = ""
+                                if (hdrs != null) {
+                                    for (h in 0 until hdrs.length()) {
+                                        val ho = hdrs.getJSONObject(h)
+                                        if (ho.optString("name").equals("Subject", true)) subj = ho.optString("value")
+                                        if (ho.optString("name").equals("From", true)) from = ho.optString("value").substringBefore("<").trim()
+                                    }
+                                }
+                                appendLine("• $subj — $from")
+                            }
+                        }.trim()
+                    }
+                    _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = msg)
+                }
+                return "בודק Gmail בענן, אדוני."
+            }
+            q.contains("בדוק דרייב") || q.contains("קבצים בדרייב") || q.contains("גוגל דרייב") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    _liveStatus.value = "☁️ בודק Google Drive..."
+                    val gwt = com.aiassistant.device.tools.GoogleWorkspaceTool(getApplication(), prefs)
+                    val res = gwt.searchDriveFiles("")
+                    _liveStatus.value = null
+                    val msg = if (res.has("error")) {
+                        "כדי לקרוא קבצים מ-Google Drive, הדבק טוקן Google OAuth בהגדרות."
+                    } else {
+                        val arr = res.optJSONArray("files")
+                        if (arr == null || arr.length() == 0) "לא נמצאו קבצים בדרייב."
+                        else buildString {
+                            appendLine("קבצים אחרונים בדרייב:")
+                            for (i in 0 until arr.length().coerceAtMost(6)) {
+                                appendLine("• ${arr.getJSONObject(i).optString("name")}")
+                            }
+                        }.trim()
+                    }
+                    _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = msg)
+                }
+                return "בודק Google Drive, אדוני."
+            }
+            q.contains("מה יש לי ביומן") || q.contains("פגישות ביומן") || q.contains("בדוק יומן") -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    _liveStatus.value = "📅 בודק יומן Google..."
+                    val gwt = com.aiassistant.device.tools.GoogleWorkspaceTool(getApplication(), prefs)
+                    val res = gwt.listCloudCalendarEvents(6)
+                    _liveStatus.value = null
+                    val msg = if (res.has("error")) {
+                        "כדי לקרוא את יומן Google, הדבק טוקן Google OAuth בהגדרות."
+                    } else {
+                        val arr = res.optJSONArray("events")
+                        if (arr == null || arr.length() == 0) "אין אירועים קרובים ביומן."
+                        else buildString {
+                            appendLine("אירועים קרובים ביומן:")
+                            for (i in 0 until arr.length()) {
+                                val ev = arr.getJSONObject(i)
+                                appendLine("• ${ev.optString("summary")} (${ev.optString("start").take(16).replace("T", " ")})")
+                            }
+                        }.trim()
+                    }
+                    _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = msg)
+                }
+                return "בודק יומן Google, אדוני."
             }
             q.startsWith("כמה זה ") -> {
                 val expr = q.removePrefix("כמה זה ").replace("כפול", "*").replace("חלקי", "/").replace("פלוס", "+").replace("ועוד", "+").replace("פחות", "-").replace("מינוס", "-").trim()

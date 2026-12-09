@@ -54,6 +54,7 @@ import com.aiassistant.device.data.MessageRole
 fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
     val messages by viewModel.messages.collectAsState()
     val isRunning by viewModel.isRunning.collectAsState()
+    val liveStatus by viewModel.liveStatus.collectAsState()
     val isListening by viewModel.isListening.collectAsState()
     val handsFree by viewModel.handsFreeMode.collectAsState()
     val chatMode by viewModel.chatMode.collectAsState()
@@ -190,6 +191,22 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
                 onClick = { viewModel.setChatMode(if (chatMode == 2) 0 else 2) },
                 label = { Text("לייב") }
             )
+        }
+        if (!liveStatus.isNullOrBlank()) {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text(liveStatus.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
         }
         if (isRunning) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
