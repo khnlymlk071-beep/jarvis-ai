@@ -5,6 +5,11 @@ import android.content.Context
 import android.location.LocationManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -478,59 +483,6 @@ private fun NativeComposeMap(
             ) { Text("-") }
         }
     }
-}
-
-private fun build3DMapHtml(lat: Double, lon: Double): String {
-    return "<!DOCTYPE html><html><head>" +
-        "<meta name='viewport' content='width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no'/>" +
-        "<style>" +
-        "html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0B1221;font-family:sans-serif;}" +
-        "#wrap{position:relative;width:100%;height:100%;background:radial-gradient(circle,#111D35 0%,#070B14 100%);overflow:hidden;touch-action:none;}" +
-        "#tiles{position:absolute;left:0;top:0;width:100%;height:100%;filter:invert(92%) hue-rotate(180deg) brightness(95%) contrast(92%);}" +
-        ".tile{position:absolute;width:256px;height:256px;pointer-events:none;user-select:none;}" +
-        "#overlay{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;}" +
-        "#ctrls{position:absolute;bottom:10px;left:10px;display:flex;flex-direction:column;gap:6px;z-index:10;}" +
-        ".btn{width:32px;height:32px;border-radius:8px;border:1px solid #00E5FF;background:rgba(7,11,20,0.85);color:#00E5FF;font-size:18px;font-weight:bold;}" +
-        "#coords{position:absolute;top:8px;right:8px;background:rgba(7,11,20,0.82);color:#00E5FF;padding:3px 8px;border-radius:8px;font-size:11px;border:1px solid rgba(0,229,255,0.3);z-index:10;}" +
-        "</style></head><body><div id='wrap'>" +
-        "<div id='tiles'></div>" +
-        "<svg id='overlay'></svg>" +
-        "<div id='coords'></div>" +
-        "<div id='ctrls'><button class='btn' onclick='zoomBy(1)'>+</button><button class='btn' onclick='zoomBy(-1)'>-</button></div>" +
-        "</div><script>" +
-        "var cLat=$lat,cLon=$lon,zoom=15,dest=null;" +
-        "function lon2x(lon,z){return (lon+180)/360*Math.pow(2,z);}" +
-        "function lat2y(lat,z){var r=lat*Math.PI/180;return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*Math.pow(2,z);}" +
-        "function render(){" +
-        "var w=wrap.clientWidth||360,h=wrap.clientHeight||230;" +
-        "var cx=lon2x(cLon,zoom),cy=lat2y(cLat,zoom);" +
-        "var ox=w/2-cx*256,oy=h/2-cy*256;" +
-        "var minTx=Math.floor((-ox)/256),maxTx=Math.floor((w-ox)/256);" +
-        "var minTy=Math.floor((-oy)/256),maxTy=Math.floor((h-oy)/256);" +
-        "var n=Math.pow(2,zoom),html='';" +
-        "for(var tx=minTx;tx<=maxTx;tx++){for(var ty=minTy;ty<=maxTy;ty++){" +
-        "if(ty<0||ty>=n)continue;var wx=((tx%n)+n)%n;" +
-        "var px=Math.round(tx*256+ox),py=Math.round(ty*256+oy);" +
-        "html+="<img class='tile' style='left:"+px+"px;top:"+py+"px' src='https://tile.openstreetmap.org/"+zoom+"/"+wx+"/"+ty+".png'/>";" +
-        "}}" +
-        "tiles.innerHTML=html;" +
-        "var mx=w/2,my=h/2,svg='';" +
-        "if(dest){var dx=lon2x(dest[1],zoom)*256+ox,dy=lat2y(dest[0],zoom)*256+oy;" +
-        "svg+="<line x1='"+mx+"' y1='"+my+"' x2='"+dx+"' y2='"+dy+"' stroke='#00E5FF' stroke-width='3' stroke-dasharray='6,4'/>";" +
-        "svg+="<circle cx='"+dx+"' cy='"+dy+"' r='7' fill='#FFB300' stroke='#fff' stroke-width='2'/>";}" +
-        "svg+="<circle cx='"+mx+"' cy='"+my+"' r='8' fill='#00E5FF' stroke='#fff' stroke-width='2'/>";" +
-        "overlay.innerHTML=svg;" +
-        "coords.innerText=cLat.toFixed(4)+', '+cLon.toFixed(4)+' | Z'+zoom;" +
-        "}" +
-        "function zoomBy(d){zoom=Math.max(4,Math.min(18,zoom+d));render();}" +
-        "window.setCenter=function(la,lo){cLat=la;cLon=lo;render();};" +
-        "window.showRoute=function(la1,lo1,la2,lo2){cLat=(la1+la2)/2;cLon=(lo1+lo2)/2;dest=[la2,lo2];zoom=13;render();};" +
-        "var drag=false,lx=0,ly=0;" +
-        "wrap.addEventListener('touchstart',function(e){if(e.touches.length===1){drag=true;lx=e.touches[0].clientX;ly=e.touches[0].clientY;}});" +
-        "wrap.addEventListener('touchmove',function(e){if(!drag||e.touches.length!==1)return;var dx=e.touches[0].clientX-lx,dy=e.touches[0].clientY-ly;lx=e.touches[0].clientX;ly=e.touches[0].clientY;var scale=360/(256*Math.pow(2,zoom));cLon-=dx*scale;cLat+=dy*scale*0.85;render();});" +
-        "wrap.addEventListener('touchend',function(){drag=false;});" +
-        "setTimeout(render,60);" +
-        "</script></body></html>"
 }
 
 private fun geocodePlace(query: String): Pair<Double, Double>? {
