@@ -127,7 +127,9 @@ class VoiceManager(context: Context) {
                 am.mode = android.media.AudioManager.MODE_NORMAL
             }
             @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = true
+            if (!am.isBluetoothA2dpOn && !am.isWiredHeadsetOn) {
+                am.isSpeakerphoneOn = true
+            }
         } catch (_: Throwable) {}
 
         val elevenKey = prefs.elevenLabsApiKey

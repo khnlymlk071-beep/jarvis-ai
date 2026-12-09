@@ -1,5 +1,9 @@
 package com.aiassistant.device.ui
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
@@ -8,7 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,6 +60,187 @@ import com.aiassistant.device.data.MessageRole
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Composable
+fun JarvisHolographicCore(
+    isListening: Boolean,
+    isRunning: Boolean,
+    handsFree: Boolean,
+    onCoreClick: () -> Unit
+) {
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "jarvis_hud")
+    val rotOuter by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = if (isListening || isRunning) 3200 else 12000,
+                easing = androidx.compose.animation.core.LinearEasing
+            )
+        ),
+        label = "rotOuter"
+    )
+    val rotInner by inf.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = if (isListening || isRunning) 2400 else 8000,
+                easing = androidx.compose.animation.core.LinearEasing
+            )
+        ),
+        label = "rotInner"
+    )
+    val pulse by inf.animateFloat(
+        initialValue = 0.78f,
+        targetValue = 1.0f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(if (isListening) 550 else 1400),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+    val wave by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.28318f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing)
+        ),
+        label = "wave"
+    )
+
+    val cyan = androidx.compose.ui.graphics.Color(0xFF00E5FF)
+    val electric = androidx.compose.ui.graphics.Color(0xFF2979FF)
+    val statusText = when {
+        isListening -> "מאזין לקולך..."
+        isRunning -> "מעבד פקודה..."
+        handsFree -> "שיחה רציפה פעילה"
+        else -> "J.A.R.V.I.S. // מערכת מוכנה"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .background(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    listOf(
+                        androidx.compose.ui.graphics.Color(0xFF050D1F),
+                        androidx.compose.ui.graphics.Color(0xFF091B3A),
+                        androidx.compose.ui.graphics.Color(0xFF050D1F)
+                    )
+                ),
+                androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+            )
+            .border(
+                1.dp,
+                cyan.copy(alpha = if (isListening || isRunning) 0.85f else 0.35f),
+                androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+            )
+            .clickable { onCoreClick() }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        androidx.compose.foundation.Canvas(modifier = Modifier.size(92.dp)) {
+            val c = center
+            val rOuter = size.minDimension * 0.46f
+            val rMid = size.minDimension * 0.35f
+            val rInner = size.minDimension * 0.25f
+            val rCore = size.minDimension * 0.16f * pulse
+
+            drawCircle(
+                brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                    colors = listOf(cyan.copy(alpha = 0.65f * pulse), electric.copy(alpha = 0.24f), androidx.compose.ui.graphics.Color.Transparent),
+                    center = c,
+                    radius = size.minDimension * 0.58f
+                ),
+                radius = size.minDimension * 0.58f,
+                center = c
+            )
+
+            val outerSize = androidx.compose.ui.geometry.Size(rOuter * 2, rOuter * 2)
+            val outerTopLeft = androidx.compose.ui.geometry.Offset(c.x - rOuter, c.y - rOuter)
+            for (seg in 0 until 6) {
+                drawArc(
+                    color = cyan.copy(alpha = 0.95f),
+                    startAngle = rotOuter + seg * 60f,
+                    sweepAngle = 38f,
+                    useCenter = false,
+                    topLeft = outerTopLeft,
+                    size = outerSize,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.0f)
+                )
+            }
+
+            val midSize = androidx.compose.ui.geometry.Size(rMid * 2, rMid * 2)
+            val midTopLeft = androidx.compose.ui.geometry.Offset(c.x - rMid, c.y - rMid)
+            for (seg in 0 until 8) {
+                drawArc(
+                    color = electric.copy(alpha = 0.95f),
+                    startAngle = rotInner + seg * 45f,
+                    sweepAngle = 24f,
+                    useCenter = false,
+                    topLeft = midTopLeft,
+                    size = midSize,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.0f)
+                )
+            }
+
+            val innerSize = androidx.compose.ui.geometry.Size(rInner * 2, rInner * 2)
+            val innerTopLeft = androidx.compose.ui.geometry.Offset(c.x - rInner, c.y - rInner)
+            for (seg in 0 until 3) {
+                drawArc(
+                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.75f),
+                    startAngle = rotOuter * 1.5f + seg * 120f,
+                    sweepAngle = 70f,
+                    useCenter = false,
+                    topLeft = innerTopLeft,
+                    size = innerSize,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.0f)
+                )
+            }
+
+            drawCircle(
+                color = cyan.copy(alpha = 0.95f),
+                radius = rCore,
+                center = c
+            )
+            drawCircle(
+                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.95f),
+                radius = rCore * 0.52f,
+                center = c
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.titleSmall,
+                color = cyan,
+                fontWeight = FontWeight.Bold
+            )
+            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
+                val bars = 18
+                val step = size.width / bars
+                for (i in 0 until bars) {
+                    val amp = if (isListening || isRunning) {
+                        0.25f + 0.75f * kotlin.math.abs(kotlin.math.sin(wave + i * 0.55f)).toFloat()
+                    } else {
+                        0.18f + 0.16f * kotlin.math.abs(kotlin.math.sin(wave * 0.5f + i * 0.4f)).toFloat()
+                    }
+                    val bh = size.height * amp
+                    drawLine(
+                        color = if (i % 2 == 0) cyan.copy(alpha = 0.85f) else electric.copy(alpha = 0.75f),
+                        start = androidx.compose.ui.geometry.Offset(i * step + step * 0.3f, (size.height - bh) / 2f),
+                        end = androidx.compose.ui.geometry.Offset(i * step + step * 0.3f, (size.height + bh) / 2f),
+                        strokeWidth = 3f
+                    )
+                }
+            }
+        }
+    }
+}
+
 fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
     val messages by viewModel.messages.collectAsState()
     val isRunning by viewModel.isRunning.collectAsState()
@@ -128,7 +317,7 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
         )
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF030814))) {
         TopAppBar(
             title = {
                 Column {
@@ -209,8 +398,20 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+        JarvisHolographicCore(
+            isListening = isListening,
+            isRunning = isRunning,
+            handsFree = handsFree,
+            onCoreClick = {
+                if (isListening) viewModel.stopGeneration() else viewModel.startVoiceInputOnce()
+            }
+        )
+
         if (isRunning) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = androidx.compose.ui.graphics.Color(0xFF00E5FF)
+            )
         }
 
         LazyColumn(
