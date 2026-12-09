@@ -649,7 +649,7 @@ private fun fetchNearbyBusStops(lat: Double, lon: Double): String {
         val req = Request.Builder().url(nomUrl).header("User-Agent", "JarvisAndroidAssistant/1.0").build()
         val body = mapHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
         val arr = JSONArray(body)
-        if (arr.length() == 0) return "לא נמצאו תחנות אוטובוס ברדיוס ק"מ."
+        if (arr.length() == 0) return "לא נמצאו תחנות אוטובוס ברדיוס קילומטר."
         buildString {
             for (i in 0 until kotlin.math.min(6, arr.length())) {
                 val o = arr.getJSONObject(i)
