@@ -7,11 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -129,6 +125,80 @@ fun AppsScreen(
                         FilledTonalButton(onClick = { onOpenMusicPlayer() }) {
                             Text("פתח נגן")
                         }
+                    }
+                }
+            }
+
+            // 2. Quick System Control Agent Card
+            var torchOn by remember { mutableStateOf(false) }
+            var sysStatus by remember { mutableStateOf("Wi-Fi, בלוטות', בהירות, שקט, צילום מסך ונעילה") }
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("שליטת מערכת מהירה", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(sysStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = {
+                                torchOn = !torchOn
+                                viewModel.sendMessage(if (torchOn) "הדלק פנס" else "כבה פנס")
+                                sysStatus = if (torchOn) "הפנס דולק" else "הפנס כבוי"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (torchOn) "כבה פנס" else "פנס") }
+                        FilledTonalButton(
+                            onClick = { viewModel.sendMessage("וויפי") },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Wi-Fi") }
+                        FilledTonalButton(
+                            onClick = { viewModel.sendMessage("בלוטות") },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("בלוטות'") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.sendMessage("צלם מסך")
+                                sysStatus = "בוצע צילום מסך"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("צלם מסך") }
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.sendMessage("מצב שקט")
+                                sysStatus = "הועבר למצב שקט"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("שקט") }
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.sendMessage("מצב רגיל")
+                                sysStatus = "הוחזר לצלצול רגיל"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("צלצול") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.sendMessage("הנמך בהירות")
+                                sysStatus = "בהירות הונמכה"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("בהירות -") }
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.sendMessage("הגבר בהירות")
+                                sysStatus = "בהירות הוגברה"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("בהירות +") }
+                        FilledTonalButton(
+                            onClick = { viewModel.sendMessage("נעל מסך") },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("נעל מסך") }
                     }
                 }
             }

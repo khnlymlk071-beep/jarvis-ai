@@ -33,7 +33,7 @@ data class ToolExecutionResult(
 )
 
 class ToolRegistry(
-    private val context: Context,
+    context: Context,
     private val prefs: PreferencesManager,
     private val apiClient: GeminiApiClient,
     private val memoryManager: MemoryManager
@@ -346,9 +346,9 @@ class ToolRegistry(
         ), listOf("percent")))
         put(decl("open_wifi_settings", "Open the system Wi-Fi quick panel or settings."))
         put(decl("open_bluetooth_settings", "Open Bluetooth settings."))
-        put(decl("set_ringer_mode", "Set phone ringer mode: silent, vibrate, or normal.", mapOf("mode" to prop("string", "silent, vibrate, or normal")), listOf("mode")))
+        put(decl("set_ringer_mode", "Set phone ringer mode: silent, vibrate, or normal.", mapOf("mode" to ("string" to "silent, vibrate, or normal")), listOf("mode")))
         put(decl("take_system_screenshot", "Save a system screenshot to the device gallery (Android 9+)."))
-        put(decl("play_internal_music", "Play local music in shuffle mode or matching a query.", mapOf("query" to prop("string", "Optional song/artist filter"))))
+        put(decl("play_internal_music", "Play local music in shuffle mode or matching a query.", mapOf("query" to ("string" to "Optional song/artist filter"))))
         put(decl("stop_internal_music", "Stop local music playback."))
     }
 

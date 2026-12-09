@@ -81,17 +81,7 @@ class VoiceProfileManager(
         if (collected.size < (sampleRate * 2) / 5) null else collected.toShortArray()
     }
 
-    companion object {
-        @Volatile
-        private var sharedRecorder: AudioRecord? = null
-
-        @JvmStatic
-        fun forceReleaseSharedRecorder() {
-            try { sharedRecorder?.stop() } catch (_: Throwable) {}
-            try { sharedRecorder?.release() } catch (_: Throwable) {}
-            sharedRecorder = null
-        }
-    }
+    private var sharedRecorder: AudioRecord? = null
 
     private fun ensureContinuousRecorder(sampleRate: Int, bufBytes: Int): AudioRecord? {
         sharedRecorder?.let {

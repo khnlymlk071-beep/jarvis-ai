@@ -248,6 +248,7 @@ object InternalMusicPlayer {
                     }
                     return super.onMediaButtonEvent(mediaButtonIntent)
                 }
+            })
             }, android.os.Handler(android.os.Looper.getMainLooper()))
             isActive = true
         }
@@ -334,11 +335,9 @@ object InternalMusicPlayer {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
             val chId = "jarvis_music_player"
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                val ch = android.app.NotificationChannel(chId, "נגן המוזיקה של J.A.R.V.I.S.", android.app.NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    setSound(null, null)
-                    enableVibration(false)
-                }
-                nm.createNotificationChannel(ch)
+                nm.createNotificationChannel(
+                    android.app.NotificationChannel(chId, "נגן המוזיקה של J.A.R.V.I.S.", android.app.NotificationManager.IMPORTANCE_LOW)
+                )
             }
             fun actionPi(act: String, code: Int): android.app.PendingIntent {
                 val i = android.content.Intent(context, MusicNotificationReceiver::class.java).setAction(act)
@@ -349,15 +348,10 @@ object InternalMusicPlayer {
             }
             val toggleAct = if (isPlayingNow) "JARVIS_MUSIC_PAUSE" else "JARVIS_MUSIC_RESUME"
             val toggleLbl = if (isPlayingNow) "השהה" else "המשך"
-            val mediaStyle = android.app.Notification.MediaStyle()
-                .setShowActionsInCompactView(0, 1, 2)
-            mediaSession?.sessionToken?.let { mediaStyle.setMediaSession(it) }
             val notif = android.app.Notification.Builder(context, chId)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(currentTrackTitle)
                 .setContentText(currentTrackArtist.ifBlank { "J.A.R.V.I.S. Music" })
-                .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
-                .setStyle(mediaStyle)
                 .addAction(android.app.Notification.Action.Builder(null, "קודם", actionPi("JARVIS_MUSIC_PREV", 701)).build())
                 .addAction(android.app.Notification.Action.Builder(null, toggleLbl, actionPi(toggleAct, 702)).build())
                 .addAction(android.app.Notification.Action.Builder(null, "הבא", actionPi("JARVIS_MUSIC_NEXT", 703)).build())

@@ -271,20 +271,6 @@ class AssistantAccessibilityService : AccessibilityService() {
         return rootInActiveWindow
     }
 
-    fun scrollForwardInPackage(pkgHint: String): Boolean {
-        val root = getPackageRootOrActive(pkgHint) ?: return false
-        fun findScrollable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-            if (n.isScrollable) return n
-            for (i in 0 until n.childCount) {
-                val c = n.getChild(i) ?: continue
-                val found = findScrollable(c)
-                if (found != null) return found
-            }
-            return null
-        }
-        return findScrollable(root)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
-    }
-
     fun clickContactResultBelowSearch(query: String): Boolean {
         val root = getPackageRootOrActive("dynamite") ?: return false
         val win = Rect()
