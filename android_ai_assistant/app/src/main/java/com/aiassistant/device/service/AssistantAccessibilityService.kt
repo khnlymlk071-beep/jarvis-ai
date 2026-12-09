@@ -184,8 +184,10 @@ class AssistantAccessibilityService : AccessibilityService() {
     }
 
     fun hasBottomMessageBox(): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val win = getWindowBounds()
+        val root = getPackageRootOrActive("dynamite") ?: return false
+        val win = Rect()
+        root.getBoundsInScreen(win)
+        if (win.width() <= 100) win.set(getWindowBounds())
         val bottom = findLastEditable(root) ?: return false
         val rect = Rect()
         bottom.getBoundsInScreen(rect)
@@ -193,8 +195,10 @@ class AssistantAccessibilityService : AccessibilityService() {
     }
 
     fun clickBottomSendButton(): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val win = getWindowBounds()
+        val root = getPackageRootOrActive("dynamite") ?: return false
+        val win = Rect()
+        root.getBoundsInScreen(win)
+        if (win.width() <= 100) win.set(getWindowBounds())
         val minY = (win.top + win.height() * 0.62f).toInt()
         val sendLabels = listOf("שליחת הודעה", "שלח הודעה", "שליחה", "שלח", "Send message", "Send")
         for (lbl in sendLabels) {
@@ -224,8 +228,10 @@ class AssistantAccessibilityService : AccessibilityService() {
     }
 
     fun tapNextToBottomBox() {
-        val root = rootInActiveWindow ?: return
-        val win = getWindowBounds()
+        val root = getPackageRootOrActive("dynamite") ?: return
+        val win = Rect()
+        root.getBoundsInScreen(win)
+        if (win.width() <= 100) win.set(getWindowBounds())
         val bottom = findLastEditable(root) ?: return
         val editRect = Rect()
         bottom.getBoundsInScreen(editRect)
@@ -255,11 +261,26 @@ class AssistantAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private fun getPackageRootOrActive(pkgHint: String): AccessibilityNodeInfo? {
+        try {
+            for (w in windows) {
+                val r = w.root ?: continue
+                if (r.packageName?.toString()?.contains(pkgHint, ignoreCase = true) == true) return r
+            }
+        } catch (_: Throwable) {}
+        return rootInActiveWindow
+    }
+
     fun clickContactResultBelowSearch(query: String): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val win = getWindowBounds()
-        val minY = (win.top + win.height() * 0.22f).toInt()
-        val maxY = (win.top + win.height() * 0.85f).toInt()
+        val root = getPackageRootOrActive("dynamite") ?: return false
+        val win = Rect()
+        root.getBoundsInScreen(win)
+        if (win.width() <= 100 || win.height() <= 100) {
+            val wb = getWindowBounds()
+            win.set(wb)
+        }
+        val minY = (win.top + win.height() * 0.24f).toInt()
+        val maxY = (win.top + win.height() * 0.98f).toInt()
         val node = findContactRowNode(root, query, minY, maxY) ?: return false
         var clickable: AccessibilityNodeInfo? = node
         while (clickable != null && !clickable.isClickable) {
@@ -475,10 +496,12 @@ class AssistantAccessibilityService : AccessibilityService() {
     fun getScreenHeight(): Float = getWindowBounds().height().toFloat()
 
     fun typeIntoFocusedOrEditable(text: String, submitSearch: Boolean = false, bottomOnly: Boolean = false): JSONObject {
-        val root = rootInActiveWindow
+        val root = (if (bottomOnly) getPackageRootOrActive("dynamite") else rootInActiveWindow)
             ?: return JSONObject().put("error", "No active window.")
         val bottomEdit = findLastEditable(root)
-        val winBounds = getWindowBounds()
+        val winBounds = Rect()
+        root.getBoundsInScreen(winBounds)
+        if (winBounds.width() <= 100) winBounds.set(getWindowBounds())
         val editable = if (bottomOnly && bottomEdit != null) {
             val r = Rect()
             bottomEdit.getBoundsInScreen(r)

@@ -37,8 +37,85 @@ class VoiceProfileManager(
     }
 
     suspend fun recordUtteranceWithVad(
-        maxDurationMs: Int = 8000,
-        silenceTimeoutMs: Int = 1100
+        maxDurationMs: Int = 60000,
+        silenceTimeoutMs: Int = 1000,
+        shouldStop: () -> Boolean = { false }
+    ): ShortArray? = withContext(Dispatchers.IO) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) return@withContext null
+        val sampleRate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val rec = ensureContinuousRecorder(sampleRate, minBuf.coerceAtLeast(4096)) ?: return@withContext null
+        val buffer = ShortArray(1024)
+        val preRoll = ArrayDeque<ShortArray>(8)
+        val collected = mutableListOf<Short>()
+        var speechStarted = false
+        var silentMs = 0L
+        val startMs = System.currentTimeMillis()
+        while (System.currentTimeMillis() - startMs < maxDurationMs && !shouldStop()) {
+            val read = rec.read(buffer, 0, buffer.size)
+            if (read <= 0) continue
+            var energy = 0.0
+            for (i in 0 until read) energy += abs(buffer[i].toInt())
+            val avgAmp = energy / read
+            val chunkMs = (read * 1000L) / sampleRate
+            if (avgAmp > 200.0) {
+                if (!speechStarted) {
+                    speechStarted = true
+                    for (pre in preRoll) { for (s in pre) collected.add(s) }
+                    preRoll.clear()
+                }
+                silentMs = 0L
+            } else if (speechStarted) {
+                silentMs += chunkMs
+            } else {
+                if (preRoll.size >= 6) preRoll.removeFirst()
+                preRoll.addLast(buffer.copyOf(read))
+            }
+            if (speechStarted) {
+                for (i in 0 until read) collected.add(buffer[i])
+                if (silentMs >= silenceTimeoutMs) break
+            }
+        }
+        if (collected.size < (sampleRate * 2) / 5) null else collected.toShortArray()
+    }
+
+    private var sharedRecorder: AudioRecord? = null
+
+    private fun ensureContinuousRecorder(sampleRate: Int, bufBytes: Int): AudioRecord? {
+        sharedRecorder?.let {
+            if (it.state == AudioRecord.STATE_INITIALIZED) {
+                if (it.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    try { it.startRecording() } catch (_: Throwable) {}
+                }
+                return it
+            }
+        }
+        var rec = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes)
+        if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            try { rec.release() } catch (_: Throwable) {}
+            rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes)
+        }
+        if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            try { rec.release() } catch (_: Throwable) {}
+            return null
+        }
+        rec.startRecording()
+        sharedRecorder = rec
+        return rec
+    }
+
+    fun releaseContinuousRecorder() {
+        try { sharedRecorder?.stop() } catch (_: Throwable) {}
+        try { sharedRecorder?.release() } catch (_: Throwable) {}
+        sharedRecorder = null
+    }
+
+    suspend fun legacyRecordUtteranceWithVad(
+        maxDurationMs: Int = 60000,
+        silenceTimeoutMs: Int = 1000,
+        shouldStop: () -> Boolean = { false }
     ): ShortArray? = withContext(Dispatchers.IO) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
@@ -84,7 +161,7 @@ class VoiceProfileManager(
 
         recorder.startRecording()
         try {
-            while (System.currentTimeMillis() - startMs < maxDurationMs) {
+            while (System.currentTimeMillis() - startMs < maxDurationMs && !shouldStop()) {
                 val read = recorder.read(buffer, 0, buffer.size)
                 if (read <= 0) continue
 

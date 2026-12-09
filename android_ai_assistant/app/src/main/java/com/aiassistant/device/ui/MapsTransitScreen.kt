@@ -308,8 +308,8 @@ private fun NativeComposeMap(
     onZoomChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var tileTick by remember { mutableIntStateOf(0) }
-    val scope = rememberCoroutineScope()
+    var tilesMap by remember { mutableStateOf<Map<String, androidx.compose.ui.graphics.ImageBitmap>>(emptyMap()) }
+    var mapStatus by remember { mutableStateOf("טוען...") }
 
     fun lon2x(lon: Double, z: Int): Double = (lon + 180.0) / 360.0 * (1 shl z)
     fun lat2y(lat: Double, z: Int): Double {
@@ -317,51 +317,63 @@ private fun NativeComposeMap(
         return (1.0 - kotlin.math.ln(kotlin.math.tan(rad) + 1.0 / kotlin.math.cos(rad)) / Math.PI) / 2.0 * (1 shl z)
     }
 
-    var mapStatus by remember { mutableStateOf("") }
     LaunchedEffect(centerLat, centerLon, zoom) {
         val cx = lon2x(centerLon, zoom).toInt()
         val cy = lat2y(centerLat, zoom).toInt()
         val maxN = 1 shl zoom
         withContext(Dispatchers.IO) {
-            val jobs = mutableListOf<kotlinx.coroutines.Deferred<Boolean>>()
+            val jobs = mutableListOf<kotlinx.coroutines.Deferred<Pair<String, androidx.compose.ui.graphics.ImageBitmap>?>>()
             for (dx in -1..1) {
                 for (dy in -1..1) {
                     val tx = ((cx + dx) % maxN + maxN) % maxN
                     val ty = cy + dy
                     if (ty < 0 || ty >= maxN) continue
                     val key = "$zoom/$tx/$ty"
-                    if (tileBitmapCache.get(key) != null) continue
+                    val cached = tileBitmapCache.get(key)
+                    if (cached != null) {
+                        if (!tilesMap.containsKey(key)) {
+                            withContext(Dispatchers.Main) { tilesMap = tilesMap + (key to cached) }
+                        }
+                        continue
+                    }
                     jobs.add(kotlinx.coroutines.async {
                         val urls = listOf(
+                            "https://mt1.google.com/vt/lyrs=m&hl=iw&x=$tx&y=$ty&z=$zoom",
                             "https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png",
-                            "https://b.basemaps.cartocdn.com/rastertiles/voyager/$zoom/$tx/$ty.png",
                             "https://tile.openstreetmap.org/$zoom/$tx/$ty.png"
                         )
-                        var loaded = false
+                        var pair: Pair<String, androidx.compose.ui.graphics.ImageBitmap>? = null
                         for (u in urls) {
                             try {
-                                val req = Request.Builder().url(u).header("User-Agent", "JarvisMapClient/1.0").build()
+                                val req = Request.Builder().url(u).header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36").build()
                                 val bytes = mapHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null }
                                 if (bytes != null && bytes.isNotEmpty()) {
                                     val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                     if (bmp != null) {
-                                        tileBitmapCache.put(key, bmp.asImageBitmap())
-                                        withContext(Dispatchers.Main) { tileTick++ }
-                                        loaded = true
+                                        val img = bmp.asImageBitmap()
+                                        tileBitmapCache.put(key, img)
+                                        pair = key to img
                                         break
                                     }
                                 }
                             } catch (_: Throwable) {}
                         }
-                        loaded
+                        pair
                     })
                 }
             }
             if (jobs.isNotEmpty()) {
-                val results = jobs.map { it.await() }
+                val loaded = jobs.mapNotNull { it.await() }
                 withContext(Dispatchers.Main) {
-                    mapStatus = if (results.any { it }) "" else "אופליין"
+                    if (loaded.isNotEmpty()) {
+                        tilesMap = tilesMap + loaded.toMap()
+                        mapStatus = ""
+                    } else if (tilesMap.isEmpty()) {
+                        mapStatus = "אין רשת"
+                    }
                 }
+            } else {
+                withContext(Dispatchers.Main) { mapStatus = "" }
             }
         }
     }
@@ -379,7 +391,7 @@ private fun NativeComposeMap(
             }
     ) {
         androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-            val _tick = tileTick
+            val currentTiles = tilesMap
             val w = size.width
             val h = size.height
             val cx = lon2x(centerLon, zoom)
@@ -411,7 +423,7 @@ private fun NativeComposeMap(
                 for (ty in minTy..maxTy) {
                     if (ty < 0 || ty >= maxN) continue
                     val wx = ((tx % maxN) + maxN) % maxN
-                    val img = tileBitmapCache.get("$zoom/$wx/$ty") ?: continue
+                    val img = currentTiles["$zoom/$wx/$ty"] ?: tileBitmapCache.get("$zoom/$wx/$ty") ?: continue
                     val px = (tx * tileSize + ox).toInt()
                     val py = (ty * tileSize + oy).toInt()
                     drawImage(

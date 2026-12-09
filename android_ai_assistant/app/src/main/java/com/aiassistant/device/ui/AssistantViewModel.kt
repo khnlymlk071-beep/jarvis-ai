@@ -888,7 +888,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         if (clickedName == null) {
                             val searchClicked = !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("הודעה חדשה", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("שיחה חדשה", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("התחלת צ'אט", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("כתיבת הודעה", skipEditable = false).has("error") ||
                                 !acc.clickNodeByText("New chat", skipEditable = false).has("error") ||
+                                !acc.clickNodeByText("Start a chat", skipEditable = false).has("error") ||
                                 !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
                                 !acc.clickNodeByText("Search", skipEditable = false).has("error")
                             if (searchClicked) {
@@ -907,9 +912,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                         finalBody = msgBody
                                         break
                                     }
-                                    if (attempt == 5) {
+                                    if (attempt == 3) {
+                                        // Hide soft keyboard so the Freeform window has room to show contact results!
+                                        acc.performGlobal("back")
+                                        kotlinx.coroutines.delay(220)
+                                    }
+                                    if (attempt == 6) {
                                         val wb = acc.getWindowBounds()
-                                        acc.swipe(wb.centerX().toFloat(), wb.top + wb.height() * 0.78f, wb.centerX().toFloat(), wb.top + wb.height() * 0.35f)
+                                        acc.swipe(wb.centerX().toFloat(), wb.top + wb.height() * 0.78f, wb.centerX().toFloat(), wb.top + wb.height() * 0.30f)
                                     }
                                     if (attempt == 9) {
                                         val wb = acc.getWindowBounds()

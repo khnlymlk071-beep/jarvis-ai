@@ -69,11 +69,18 @@ class JarvisBackgroundService : Service() {
         serviceScope.launch {
             while (isActive) {
                 if (prefs.apiKey.isBlank() || isForegroundMicBusy || VoiceManager.isSpeaking) {
+                    if (isForegroundMicBusy) voiceProfile.releaseContinuousRecorder()
                     delay(350)
                     continue
                 }
                 // Local VAD with lowered 200.0 threshold + pre-roll buffer
-                val samples = try { voiceProfile.recordUtteranceWithVad() } catch (_: Throwable) { null }
+                val samples = try {
+                    voiceProfile.recordUtteranceWithVad(
+                        maxDurationMs = 60000,
+                        silenceTimeoutMs = 950,
+                        shouldStop = { !isActive || isForegroundMicBusy || VoiceManager.isSpeaking }
+                    )
+                } catch (_: Throwable) { null }
                 if (samples == null || isForegroundMicBusy || VoiceManager.isSpeaking) {
                     delay(160)
                     continue
