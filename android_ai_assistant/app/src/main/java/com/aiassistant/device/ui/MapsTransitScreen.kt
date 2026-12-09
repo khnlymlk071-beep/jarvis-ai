@@ -137,25 +137,19 @@ fun MapsTransitScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Top Interactive Dark Map (100% self-contained Slippy Map, zero CDN dependency)
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = android.view.ViewGroup.LayoutParams(
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        setBackgroundColor(android.graphics.Color.parseColor("#0B1221"))
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                        settings.loadsImagesAutomatically = true
-                        webChromeClient = android.webkit.WebChromeClient()
-                        webViewClient = WebViewClient()
-                        loadDataWithBaseURL("https://tile.openstreetmap.org/", build3DMapHtml(myLat, myLon), "text/html", "UTF-8", null)
-                        webViewRef = this
-                    }
+            // Top Interactive Native Compose Tile Map (CartoDB Dark + OSM fallback, zero WebView bugs!)
+            var mapZoom by remember { mutableIntStateOf(15) }
+            var destPin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+            NativeComposeMap(
+                centerLat = myLat,
+                centerLon = myLon,
+                zoom = mapZoom,
+                destPin = destPin,
+                onPan = { dLat, dLon ->
+                    myLat = (myLat + dLat).coerceIn(-85.0, 85.0)
+                    myLon = (myLon + dLon).coerceIn(-180.0, 180.0)
                 },
+                onZoomChange = { dz -> mapZoom = (mapZoom + dz).coerceIn(4, 18) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(230.dp)
@@ -222,7 +216,10 @@ fun MapsTransitScreen(
                                     withContext(Dispatchers.Main) {
                                         routeResult = res.first
                                         if (res.second != null && res.third != null) {
-                                            webViewRef?.evaluateJavascript("showRoute(${res.second!!.first}, ${res.second!!.second}, ${res.third!!.first}, ${res.third!!.second});", null)
+                                            destPin = res.third
+                                            myLat = (res.second!!.first + res.third!!.first) / 2.0
+                                            myLon = (res.second!!.second + res.third!!.second) / 2.0
+                                            mapZoom = 12
                                         }
                                     }
                                 }
@@ -297,6 +294,163 @@ private val mapHttpClient: OkHttpClient by lazy {
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
+}
+
+private val tileBitmapCache = android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(64)
+
+@Composable
+private fun NativeComposeMap(
+    centerLat: Double,
+    centerLon: Double,
+    zoom: Int,
+    destPin: Pair<Double, Double>?,
+    onPan: (Double, Double) -> Unit,
+    onZoomChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var tileTick by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    fun lon2x(lon: Double, z: Int): Double = (lon + 180.0) / 360.0 * (1 shl z)
+    fun lat2y(lat: Double, z: Int): Double {
+        val rad = Math.toRadians(lat)
+        return (1.0 - kotlin.math.ln(kotlin.math.tan(rad) + 1.0 / kotlin.math.cos(rad)) / Math.PI) / 2.0 * (1 shl z)
+    }
+
+    LaunchedEffect(centerLat, centerLon, zoom) {
+        val cx = lon2x(centerLon, zoom).toInt()
+        val cy = lat2y(centerLat, zoom).toInt()
+        val maxN = 1 shl zoom
+        scope.launch(Dispatchers.IO) {
+            for (dx in -2..2) {
+                for (dy in -1..1) {
+                    val tx = ((cx + dx) % maxN + maxN) % maxN
+                    val ty = cy + dy
+                    if (ty < 0 || ty >= maxN) continue
+                    val key = "$zoom/$tx/$ty"
+                    if (tileBitmapCache.get(key) != null) continue
+                    val urls = listOf(
+                        "https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png",
+                        "https://tile.openstreetmap.org/$zoom/$tx/$ty.png"
+                    )
+                    for (u in urls) {
+                        try {
+                            val req = Request.Builder().url(u).header("User-Agent", "JarvisAndroidAssistant/1.0").build()
+                            val bytes = mapHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null }
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                if (bmp != null) {
+                                    tileBitmapCache.put(key, bmp.asImageBitmap())
+                                    withContext(Dispatchers.Main) { tileTick++ }
+                                    break
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                }
+            }
+        }
+    }
+
+    androidx.compose.foundation.layout.Box(
+        modifier = modifier
+            .background(androidx.compose.ui.graphics.Color(0xFF0B1221))
+            .pointerInput(zoom) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    val scale = 360.0 / (256.0 * (1 shl zoom))
+                    onPan(dragAmount.y * scale * 0.85, -dragAmount.x * scale)
+                }
+            }
+    ) {
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+            val _tick = tileTick
+            val w = size.width
+            val h = size.height
+            val cx = lon2x(centerLon, zoom)
+            val cy = lat2y(centerLat, zoom)
+            val tileSize = 256f * density
+            val ox = w / 2f - (cx * tileSize).toFloat()
+            val oy = h / 2f - (cy * tileSize).toFloat()
+            val maxN = 1 shl zoom
+
+            // Subtle dark cyber grid even before tiles load
+            val gridColor = androidx.compose.ui.graphics.Color(0xFF15243D)
+            var gx = 0f
+            while (gx < w) {
+                drawLine(gridColor, androidx.compose.ui.geometry.Offset(gx, 0f), androidx.compose.ui.geometry.Offset(gx, h), 1f)
+                gx += 60f
+            }
+            var gy = 0f
+            while (gy < h) {
+                drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, gy), androidx.compose.ui.geometry.Offset(w, gy), 1f)
+                gy += 60f
+            }
+
+            val minTx = kotlin.math.floor((-ox) / tileSize).toInt()
+            val maxTx = kotlin.math.floor((w - ox) / tileSize).toInt()
+            val minTy = kotlin.math.floor((-oy) / tileSize).toInt()
+            val maxTy = kotlin.math.floor((h - oy) / tileSize).toInt()
+
+            for (tx in minTx..maxTx) {
+                for (ty in minTy..maxTy) {
+                    if (ty < 0 || ty >= maxN) continue
+                    val wx = ((tx % maxN) + maxN) % maxN
+                    val img = tileBitmapCache.get("$zoom/$wx/$ty") ?: continue
+                    val px = (tx * tileSize + ox).toInt()
+                    val py = (ty * tileSize + oy).toInt()
+                    drawImage(
+                        image = img,
+                        dstOffset = androidx.compose.ui.unit.IntOffset(px, py),
+                        dstSize = androidx.compose.ui.unit.IntSize(tileSize.toInt() + 1, tileSize.toInt() + 1)
+                    )
+                }
+            }
+
+            val meOffset = androidx.compose.ui.geometry.Offset(w / 2f, h / 2f)
+            if (destPin != null) {
+                val dx = (lon2x(destPin.second, zoom) * tileSize + ox).toFloat()
+                val dy = (lat2y(destPin.first, zoom) * tileSize + oy).toFloat()
+                drawLine(androidx.compose.ui.graphics.Color(0xFF00E5FF), meOffset, androidx.compose.ui.geometry.Offset(dx, dy), strokeWidth = 6f)
+                drawCircle(androidx.compose.ui.graphics.Color(0xFFFFB300), radius = 14f, center = androidx.compose.ui.geometry.Offset(dx, dy))
+            }
+            drawCircle(androidx.compose.ui.graphics.Color(0x4400E5FF), radius = 26f, center = meOffset)
+            drawCircle(androidx.compose.ui.graphics.Color(0xFF00E5FF), radius = 12f, center = meOffset)
+        }
+
+        androidx.compose.material3.Surface(
+            color = androidx.compose.ui.graphics.Color(0xCC070B14),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+                .align(androidx.compose.ui.Alignment.TopEnd)
+                .padding(8.dp)
+        ) {
+            Text(
+                text = "%.4f, %.4f | Z%d".format(centerLat, centerLon, zoom),
+                color = androidx.compose.ui.graphics.Color(0xFF00E5FF),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(androidx.compose.ui.Alignment.BottomStart)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            androidx.compose.material3.FilledTonalButton(
+                onClick = { onZoomChange(1) },
+                modifier = Modifier.height(34.dp).width(44.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+            ) { Text("+") }
+            androidx.compose.material3.FilledTonalButton(
+                onClick = { onZoomChange(-1) },
+                modifier = Modifier.height(34.dp).width(44.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+            ) { Text("-") }
+        }
+    }
 }
 
 private fun build3DMapHtml(lat: Double, lon: Double): String {

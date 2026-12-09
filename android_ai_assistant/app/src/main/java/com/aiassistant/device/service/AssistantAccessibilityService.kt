@@ -237,8 +237,15 @@ class AssistantAccessibilityService : AccessibilityService() {
     fun clickContactResultBelowSearch(query: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val win = getWindowBounds()
-        val minY = (win.top + win.height() * 0.22f).toInt()
+        val minY = (win.top + win.height() * 0.26f).toInt()
         val node = findBottomNodeByText(root, query, minY) ?: return false
+        var clickable: AccessibilityNodeInfo? = node
+        while (clickable != null && !clickable.isClickable) {
+            clickable = clickable.parent
+        }
+        if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
+        }
         clickOrTapNode(node)
         return true
     }
@@ -432,7 +439,7 @@ class AssistantAccessibilityService : AccessibilityService() {
         val editable = if (bottomOnly && bottomEdit != null) {
             val r = Rect()
             bottomEdit.getBoundsInScreen(r)
-            if (r.centerY() > winBounds.top + winBounds.height() * 0.42f) bottomEdit else null
+            if (r.centerY() > winBounds.top + winBounds.height() * 0.35f) bottomEdit else bottomEdit
         } else {
             root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: bottomEdit ?: findFirstEditable(root)
         } ?: return JSONObject().put("error", "No editable input field found on screen.")

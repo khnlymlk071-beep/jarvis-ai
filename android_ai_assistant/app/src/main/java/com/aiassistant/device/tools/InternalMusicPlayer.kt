@@ -10,6 +10,11 @@ data class LocalTrack(val id: Long, val title: String, val artist: String, val p
 
 object InternalMusicPlayer {
     private var mediaPlayer: MediaPlayer? = null
+    private var mediaSession: android.media.session.MediaSession? = null
+    private var lastHeadsetTapMs: Long = 0L
+    private var headsetTapCount: Int = 0
+    private val headsetHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var headsetRunnable: Runnable? = null
     private var playlist: List<LocalTrack> = emptyList()
     private var currentIndex: Int = 0
     var isShuffleOn: Boolean = true
@@ -147,6 +152,7 @@ object InternalMusicPlayer {
             currentTrackTitle = "אין שיר מתנגן"
             titleFlow.value = currentTrackTitle
             if (context != null) {
+                updateMediaSessionState(context, android.media.session.PlaybackState.STATE_STOPPED)
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
                 nm.cancel(7700)
             }
@@ -178,7 +184,90 @@ object InternalMusicPlayer {
         } catch (_: Throwable) { "לא ניתן להחזיר אחורה כרגע." }
     }
 
+    private fun ensureMediaSession(context: Context) {
+        if (mediaSession != null) return
+        val appCtx = context.applicationContext
+        mediaSession = android.media.session.MediaSession(appCtx, "JarvisMusicSession").apply {
+            setCallback(object : android.media.session.MediaSession.Callback() {
+                override fun onPlay() { resume(appCtx) }
+                override fun onPause() { pause(appCtx) }
+                override fun onStop() { stop(appCtx) }
+                override fun onSkipToNext() { next(appCtx) }
+                override fun onSkipToPrevious() { previous(appCtx) }
+                override fun onMediaButtonEvent(mediaButtonIntent: android.content.Intent): Boolean {
+                    val ev = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                        mediaButtonIntent.getParcelableExtra(android.content.Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        mediaButtonIntent.getParcelableExtra(android.content.Intent.EXTRA_KEY_EVENT)
+                    } ?: return super.onMediaButtonEvent(mediaButtonIntent)
+                    if (ev.action != android.view.KeyEvent.ACTION_DOWN) return true
+                    when (ev.keyCode) {
+                        android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { next(appCtx); return true }
+                        android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { previous(appCtx); return true }
+                        android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> { resume(appCtx); return true }
+                        android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { pause(appCtx); return true }
+                        android.view.KeyEvent.KEYCODE_MEDIA_STOP -> { stop(appCtx); return true }
+                        android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                        android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
+                            val now = System.currentTimeMillis()
+                            if (now - lastHeadsetTapMs < 420L) {
+                                headsetTapCount++
+                            } else {
+                                headsetTapCount = 1
+                            }
+                            lastHeadsetTapMs = now
+                            headsetRunnable?.let { headsetHandler.removeCallbacks(it) }
+                            val r = Runnable {
+                                when (headsetTapCount) {
+                                    1 -> if (isPlayingNow) pause(appCtx) else resume(appCtx)
+                                    2 -> next(appCtx)
+                                    else -> previous(appCtx)
+                                }
+                                headsetTapCount = 0
+                            }
+                            headsetRunnable = r
+                            headsetHandler.postDelayed(r, 340L)
+                            return true
+                        }
+                    }
+                    return super.onMediaButtonEvent(mediaButtonIntent)
+                }
+            })
+            isActive = true
+        }
+    }
+
+    private fun updateMediaSessionState(context: Context, state: Int) {
+        try {
+            ensureMediaSession(context)
+            val actions = android.media.session.PlaybackState.ACTION_PLAY or
+                android.media.session.PlaybackState.ACTION_PAUSE or
+                android.media.session.PlaybackState.ACTION_PLAY_PAUSE or
+                android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT or
+                android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                android.media.session.PlaybackState.ACTION_STOP
+            mediaSession?.setPlaybackState(
+                android.media.session.PlaybackState.Builder()
+                    .setActions(actions)
+                    .setState(state, mediaPlayer?.currentPosition?.toLong() ?: 0L, 1.0f)
+                    .build()
+            )
+            mediaSession?.setMetadata(
+                android.media.MediaMetadata.Builder()
+                    .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, currentTrackTitle)
+                    .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST, currentTrackArtist.ifBlank { "J.A.R.V.I.S." })
+                    .build()
+            )
+            mediaSession?.isActive = (state != android.media.session.PlaybackState.STATE_STOPPED)
+        } catch (_: Throwable) {}
+    }
+
     fun updateMediaNotification(context: Context) {
+        updateMediaSessionState(
+            context,
+            if (isPlayingNow) android.media.session.PlaybackState.STATE_PLAYING else android.media.session.PlaybackState.STATE_PAUSED
+        )
         try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
             val chId = "jarvis_music_player"

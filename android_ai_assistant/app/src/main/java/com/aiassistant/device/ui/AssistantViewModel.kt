@@ -385,7 +385,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         rmsSilenceJob?.cancel()
                     } else if (hasSpoken && rmsdB < 1.8f && (rmsSilenceJob == null || rmsSilenceJob?.isActive != true)) {
                         rmsSilenceJob = viewModelScope.launch {
-                            delay(260)
+                            delay(180)
                             if (!finalized && hasSpoken) {
                                 try { sr.stopListening() } catch (_: Throwable) {}
                             }
@@ -394,11 +394,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
-                    if (lastPartial.isNotBlank()) {
-                        viewModelScope.launch {
-                            delay(100)
-                            if (!finalized && lastPartial.isNotBlank()) finalizeSpoken(lastPartial)
-                        }
+                    if (lastPartial.isNotBlank() && !finalized) {
+                        finalizeSpoken(lastPartial)
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -409,7 +406,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         _dictationText.value = partial
                         silenceJob?.cancel()
                         silenceJob = viewModelScope.launch {
-                            delay(180)
+                            delay(130)
                             if (!finalized && lastPartial.isNotBlank()) {
                                 finalizeSpoken(lastPartial)
                             }
@@ -776,12 +773,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 val twoWords = if (words.size >= 3) "${words[0]} ${words[1]}" else ""
                 val knownFromContacts2 = if (twoWords.isNotBlank()) {
                     try {
-                        val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(twoWords).optJSONArray("contacts")
+                        val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(twoWords).optJSONArray("matches")
                         arr?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
                     } catch (_: Throwable) { null }
                 } else null
                 val knownFromContacts1 = try {
-                    val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(words[0]).optJSONArray("contacts")
+                    val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(words[0]).optJSONArray("matches")
                     arr?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
                 } catch (_: Throwable) { null }
                 val knownFromNotifs1 = try {
@@ -902,25 +899,22 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         if (clickedName != null) {
                             var readyToType = false
-                            for (w in 0 until 18) {
-                                if (!acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
-                                kotlinx.coroutines.delay(70)
-                                if (acc.hasBottomMessageBox()) {
+                            for (w in 0 until 22) {
+                                kotlinx.coroutines.delay(90)
+                                if (acc.hasBottomMessageBox() || acc.hasEditableField()) {
                                     readyToType = true
                                     break
                                 }
-                                if (w == 1 || w == 4 || w == 7) {
-                                    acc.tapNodeByText(clickedName)
+                                if (w == 2 || w == 6 || w == 10) {
+                                    acc.clickContactResultBelowSearch(clickedName)
                                 }
                             }
-                            if (readyToType && acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) {
+                            if (readyToType) {
+                                kotlinx.coroutines.delay(140)
+                                acc.typeIntoFocusedOrEditable(finalBody, submitSearch = true, bottomOnly = true)
                                 kotlinx.coroutines.delay(200)
-                                acc.typeIntoFocusedOrEditable(finalBody, submitSearch = false, bottomOnly = true)
-                                kotlinx.coroutines.delay(250)
-                                if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) {
-                                    if (!acc.clickBottomSendButton()) {
-                                        acc.tapNextToBottomBox()
-                                    }
+                                if (!acc.clickBottomSendButton()) {
+                                    acc.tapNextToBottomBox()
                                 }
                             }
                         }
@@ -1282,7 +1276,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 setScreenOffBackgroundService(true)
                 "הפעלתי האזנה רציפה ברקע, אדוני."
             }
-            q.contains("להדליק שיר") || q.contains("להדליק לי שיר") || q.contains("תדליק לי שיר") || q.contains("תדליק שיר") || q.contains("הדלק שיר") || q.contains("תשים לי שיר") || q.contains("תשים שיר") || q.contains("שים לי שיר") || q.contains("שים שיר") || q.contains("תפעיל שיר") || q.contains("להפעיל שיר") || q.contains("תפעיל מוזיקה") || q.contains("תדליק מוזיקה") || q.contains("להדליק מוזיקה") || q.contains("תנגן שיר") || q.contains("לנגן שיר") || q.contains("תשמיע שיר") || q.contains("תערבב שירים") || q.startsWith("נגן את ") || q.startsWith("תנגן ") -> {
+            ((q.contains("שיר") || q.contains("מוזיק")) && (q.contains("דליק") || q.contains("דלק") || q.contains("שים") || q.contains("תן") || q.contains("נגן") || q.contains("פעיל") || q.contains("הפעל") || q.contains("שמיע") || q.contains("ערבב")) && !q.contains("כבה") && !q.contains("עצור") && !q.contains("הפסק") && !q.contains("סגור") && !q.contains("הורד") && !q.contains("חדשים")) || q.startsWith("נגן את ") || q.startsWith("תנגן ") -> {
                 val songFilter = q
                     .replace("להדליק לי שיר", "")
                     .replace("להדליק שיר", "")
@@ -1591,7 +1585,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             toolRegistry.executeTool("make_phone_call", org.json.JSONObject().put("phone_number", digits))
                         } else {
                             val cRes = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(target)
-                            val arr = cRes.optJSONArray("contacts")
+                            val arr = cRes.optJSONArray("matches")
                             val phone = arr?.optJSONObject(0)?.optString("phone", "")
                                 ?: arr?.optJSONObject(0)?.optString("number", "")
                                 ?: ""

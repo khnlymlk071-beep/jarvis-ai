@@ -39,6 +39,22 @@ class ContactsTool(private val context: Context) {
             }
         }
 
+        if (results.length() == 0 && query.isNotBlank()) {
+            val c2 = context.contentResolver.query(
+                ContactsContract.Contacts.CONTENT_URI,
+                arrayOf(ContactsContract.Contacts.DISPLAY_NAME),
+                "${ContactsContract.Contacts.DISPLAY_NAME} LIKE ?",
+                arrayOf("%$query%"),
+                "${ContactsContract.Contacts.DISPLAY_NAME} ASC"
+            )
+            c2?.use {
+                val nIdx = it.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME)
+                while (it.moveToNext() && results.length() < 15) {
+                    val nm = it.getString(nIdx).orEmpty()
+                    if (nm.isNotBlank()) results.put(JSONObject().put("name", nm).put("phone", ""))
+                }
+            }
+        }
         return JSONObject().put("matches", results)
     }
 }
