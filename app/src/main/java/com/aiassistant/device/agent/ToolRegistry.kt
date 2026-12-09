@@ -33,7 +33,7 @@ data class ToolExecutionResult(
 )
 
 class ToolRegistry(
-    context: Context,
+    private val context: Context,
     private val prefs: PreferencesManager,
     private val apiClient: GeminiApiClient,
     private val memoryManager: MemoryManager

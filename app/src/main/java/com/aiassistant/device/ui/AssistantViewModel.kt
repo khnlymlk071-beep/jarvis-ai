@@ -1587,7 +1587,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 "פותח אפליקציות אחרונות, אדוני."
             }
             q.contains("טיימר") -> {
-                val numMatch = Regex("(\d+)").find(q)
+                val numMatch = Regex("(\\d+)").find(q)
                 val valNum = numMatch?.groupValues?.get(1)?.toIntOrNull()
                 if (valNum != null && valNum > 0) {
                     val secs = if (q.contains("שני")) valNum else if (q.contains("שע")) valNum * 3600 else valNum * 60
@@ -1599,7 +1599,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 } else null
             }
             q.contains("שעון מעורר") || q.contains("תעיר אותי ב") -> {
-                val timeMatch = Regex("(\d{1,2})[:.](\d{2})").find(q)
+                val timeMatch = Regex("(\\d{1,2})[:.](\\d{2})").find(q)
                 if (timeMatch != null) {
                     val h = timeMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: 7
                     val m = timeMatch.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
@@ -1717,7 +1717,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
             q.startsWith("כמה זה ") -> {
                 val expr = q.removePrefix("כמה זה ").replace("כפול", "*").replace("חלקי", "/").replace("פלוס", "+").replace("ועוד", "+").replace("פחות", "-").replace("מינוס", "-").trim()
-                val m = Regex("^(-?\d+(?:\.\d+)?)\s*([+\-*/xX])\s*(-?\d+(?:\.\d+)?)$").find(expr)
+                val m = Regex("^(-?\\d+(?:\\.\\d+)?)\\s*([+\\-*/xX])\\s*(-?\\d+(?:\\.\\d+)?)$").find(expr)
                 if (m != null) {
                     val a = m.groupValues[1].toDoubleOrNull()
                     val op = m.groupValues[2]
