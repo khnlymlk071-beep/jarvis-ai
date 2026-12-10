@@ -1125,7 +1125,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         // 1a. T.A.R.S. / J.A.R.V.I.S. Live Personality Parameter Control (Humor / Honesty %)
-        val pctMatch = Regex("(\d{1,3})").find(q)
+        val pctMatch = Regex("(\\d{1,3})").find(q)
         if ((q.contains("הומור") || q.contains("ציניות") || q.contains("humor")) && pctMatch != null && (q.contains("רמת") || q.contains("תוריד") || q.contains("תעלה") || q.contains("כוון") || q.contains("שנה") || q.contains("%"))) {
             val pct = pctMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 100) ?: 75
             prefs.humorLevel = pct

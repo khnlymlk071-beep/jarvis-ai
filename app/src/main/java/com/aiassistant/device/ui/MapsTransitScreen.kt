@@ -894,7 +894,7 @@ private suspend fun calculateSmartRoute(
 }
 
 private fun fetchBusLineDirections(lineInput: String): List<BusDirectionOption> {
-    val tokens = lineInput.trim().split(Regex("\s+")).filter { it.isNotBlank() }
+    val tokens = lineInput.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
     val cleanLine = tokens.firstOrNull().orEmpty()
     if (cleanLine.isBlank()) return emptyList()
     val filterWords = tokens.drop(1)
@@ -955,7 +955,7 @@ private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Doub
 }
 
 private fun parseIsoTimeMinutes(iso: String): Int? {
-    val m = Regex("T(\d{2}):(\d{2})").find(iso) ?: return null
+    val m = Regex("T(\\d{2}):(\\d{2})").find(iso) ?: return null
     val hh = m.groupValues[1].toIntOrNull() ?: return null
     val mm = m.groupValues[2].toIntOrNull() ?: return null
     return hh * 60 + mm
@@ -973,7 +973,7 @@ private fun fetchNearestStopAndNext3Buses(
     option: BusDirectionOption
 ): Pair<String, Pair<Double, Double>?> {
     return try {
-        val cleanLine = line.trim().split(Regex("\s+")).firstOrNull().orEmpty().ifBlank { line.trim() }
+        val cleanLine = line.trim().split(Regex("\\s+")).firstOrNull().orEmpty().ifBlank { line.trim() }
         // 1. Fetch rides for this routeId (ordered by start_time asc so we get the full day's timetable)
         val ridesUrls = listOf(
             "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20asc&limit=120",
