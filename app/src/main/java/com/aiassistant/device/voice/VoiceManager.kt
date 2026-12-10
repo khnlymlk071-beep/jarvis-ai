@@ -48,7 +48,7 @@ class VoiceManager(context: Context) {
                 }
                 selectBestMaleVoice()
                 tts?.setPitch(prefs.voicePitch)
-                tts?.setSpeechRate(1.02f)
+                tts?.setSpeechRate(1.14f)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
@@ -108,12 +108,31 @@ class VoiceManager(context: Context) {
     companion object {
         @Volatile
         var isSpeaking: Boolean = false
+
+        fun ensureMicReady(context: Context) {
+            try {
+                val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    am.clearCommunicationDevice()
+                }
+                @Suppress("DEPRECATION")
+                am.isBluetoothScoOn = false
+                @Suppress("DEPRECATION")
+                am.stopBluetoothSco()
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+                if (am.mode != android.media.AudioManager.MODE_NORMAL) {
+                    am.mode = android.media.AudioManager.MODE_NORMAL
+                }
+            } catch (_: Throwable) {}
+        }
     }
 
     fun speak(text: String, instantLocal: Boolean = false, onDone: (() -> Unit)? = null) {
         isSpeaking = true
         val wrappedDone: () -> Unit = {
             isSpeaking = false
+            ensureMicReady(appContext)
             onDone?.invoke()
         }
         onSpeakDoneCallback = wrappedDone
@@ -136,7 +155,7 @@ class VoiceManager(context: Context) {
                     withContext(Dispatchers.Main) { speakWithAndroidTts(text, wrappedDone) }
                 }
             }
-        } else if (instantLocal && ttsReady) {
+        } else if ((instantLocal || prefs.fastVoiceMode) && ttsReady) {
             speakWithAndroidTts(text, wrappedDone)
         } else if (prefs.apiKey.isNotBlank()) {
             CoroutineScope(Dispatchers.IO).launch {
@@ -349,12 +368,12 @@ class VoiceManager(context: Context) {
     fun routeToExternalSpeaker(forceSpeaker: Boolean = false) {
         try {
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            if (forceSpeaker || am.mode != android.media.AudioManager.MODE_NORMAL) {
+            if (am.mode != android.media.AudioManager.MODE_NORMAL) {
                 am.mode = android.media.AudioManager.MODE_NORMAL
             }
             @Suppress("DEPRECATION")
-            val hasExternal = am.isBluetoothA2dpOn || am.isWiredHeadsetOn
-            if (forceSpeaker || !hasExternal) {
+            val hasBtOrWired = am.isBluetoothA2dpOn || am.isWiredHeadsetOn
+            if (forceSpeaker) {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                     val speaker = am.availableCommunicationDevices.firstOrNull {
                         it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
@@ -365,6 +384,12 @@ class VoiceManager(context: Context) {
                 }
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = true
+            } else if (!hasBtOrWired) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    am.clearCommunicationDevice()
+                }
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
             }
         } catch (_: Throwable) {}
     }

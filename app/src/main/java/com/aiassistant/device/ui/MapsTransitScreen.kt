@@ -996,34 +996,68 @@ private fun fetchNearestStopAndNext3Buses(
         var bestStopCoord: Pair<Double, Double>? = null
         var bestStopOffsetMins = 0
 
-        if (ridesArr.length() > 0) {
-            val sampleRide = ridesArr.getJSONObject(0)
+        if (ridesArr.length() == 0 && option.lineRef.isNotBlank()) {
+            val lrUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_line_ref=${option.lineRef}&order_by=start_time%20desc&limit=50"
+            val lrBody = try {
+                busHttpClient.newCall(Request.Builder().url(lrUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            } catch (_: Throwable) { "" }
+            if (lrBody.trim().startsWith("[")) ridesArr = JSONArray(lrBody)
+        }
+
+        for (rIdx in 0 until minOf(4, ridesArr.length())) {
+            val sampleRide = ridesArr.getJSONObject(rIdx)
             val sampleRideId = sampleRide.optLong("id", -1L)
             val sampleStartMins = parseIsoTimeMinutes(sampleRide.optString("start_time", "")) ?: 0
-            if (sampleRideId > 0) {
-                val rsUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_ride_id=$sampleRideId&limit=150"
-                val rsBody = try {
-                    busHttpClient.newCall(Request.Builder().url(rsUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-                } catch (_: Throwable) { "" }
-                val rsArr = if (rsBody.trim().startsWith("[")) JSONArray(rsBody) else JSONArray()
-                for (i in 0 until rsArr.length()) {
-                    val st = rsArr.getJSONObject(i)
-                    val sLat = st.optDouble("gtfs_stop__lat", Double.NaN)
-                    val sLon = st.optDouble("gtfs_stop__lon", Double.NaN)
+            if (sampleRideId <= 0) continue
+            val rsUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_ride_id=$sampleRideId&limit=150"
+            val rsBody = try {
+                busHttpClient.newCall(Request.Builder().url(rsUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            } catch (_: Throwable) { "" }
+            val rsArr = if (rsBody.trim().startsWith("[")) JSONArray(rsBody) else JSONArray()
+            for (i in 0 until rsArr.length()) {
+                val st = rsArr.getJSONObject(i)
+                val sLat = st.optDouble("gtfs_stop__lat", Double.NaN)
+                val sLon = st.optDouble("gtfs_stop__lon", Double.NaN)
+                if (!sLat.isNaN() && !sLon.isNaN()) {
+                    val d = haversineMeters(lat, lon, sLat, sLon)
+                    if (d < bestStopDist) {
+                        bestStopDist = d
+                        bestStopId = st.optLong("gtfs_stop_id", -1L)
+                        bestStopCode = st.optString("gtfs_stop__code", "")
+                        bestStopName = st.optString("gtfs_stop__name", "תחנה")
+                        bestStopCoord = sLat to sLon
+                        val stArrMins = parseIsoTimeMinutes(st.optString("arrival_time", ""))
+                        if (stArrMins != null && sampleStartMins > 0) {
+                            var diff = stArrMins - sampleStartMins
+                            if (diff < 0) diff += 1440
+                            if (diff in 0..240) bestStopOffsetMins = diff
+                        }
+                    }
+                }
+            }
+            if (bestStopId > 0) break
+        }
+
+        // Physical GPS stop fallback if Stride ride_stops had no entries for those sample rides
+        if (bestStopId <= 0) {
+            val nearUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${lat - 0.015}&lat__less=${lat + 0.015}&lon__greater=${lon - 0.015}&lon__less=${lon + 0.015}&limit=30"
+            val nearBody = try {
+                busHttpClient.newCall(Request.Builder().url(nearUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            } catch (_: Throwable) { "" }
+            if (nearBody.trim().startsWith("[")) {
+                val nearArr = JSONArray(nearBody)
+                for (i in 0 until nearArr.length()) {
+                    val st = nearArr.getJSONObject(i)
+                    val sLat = st.optDouble("lat", Double.NaN)
+                    val sLon = st.optDouble("lon", Double.NaN)
                     if (!sLat.isNaN() && !sLon.isNaN()) {
                         val d = haversineMeters(lat, lon, sLat, sLon)
                         if (d < bestStopDist) {
                             bestStopDist = d
-                            bestStopId = st.optLong("gtfs_stop_id", -1L)
-                            bestStopCode = st.optString("gtfs_stop__code", "")
-                            bestStopName = st.optString("gtfs_stop__name", "תחנה")
+                            bestStopId = st.optLong("id", -1L)
+                            bestStopCode = st.optString("code", "")
+                            bestStopName = st.optString("name", "תחנה קרובה")
                             bestStopCoord = sLat to sLon
-                            val stArrMins = parseIsoTimeMinutes(st.optString("arrival_time", ""))
-                            if (stArrMins != null && sampleStartMins > 0) {
-                                var diff = stArrMins - sampleStartMins
-                                if (diff < 0) diff += 1440
-                                if (diff in 0..240) bestStopOffsetMins = diff
-                            }
                         }
                     }
                 }

@@ -111,6 +111,10 @@ class PreferencesManager(context: Context) {
         get() = prefs.getInt("jarvis_honesty_level", 90)
         set(value) = prefs.edit().putInt("jarvis_honesty_level", value.coerceIn(0, 100)).apply()
 
+    var fastVoiceMode: Boolean
+        get() = prefs.getBoolean("fast_voice_mode", true)
+        set(value) = prefs.edit().putBoolean("fast_voice_mode", value).apply()
+
     var liveVoiceName: String
         get() = prefs.getString("gemini_live_voice", "Enceladus") ?: "Enceladus"
         set(value) = prefs.edit().putString("gemini_live_voice", value.trim()).apply()

@@ -230,7 +230,9 @@ class AssistantAccessibilityService : AccessibilityService() {
             if (n.isVisibleToUser && n.isClickable) {
                 val desc = n.contentDescription?.toString().orEmpty()
                 if (desc.contains("תפריט פעולות") || desc.contains("אפשרויות נוספות") ||
-                    desc.contains("Action menu", ignoreCase = true) || desc.contains("More options", ignoreCase = true)) {
+                    desc.contains("עוד פעולות") || desc.contains("תפריט") ||
+                    desc.contains("Action menu", ignoreCase = true) || desc.contains("More options", ignoreCase = true) ||
+                    desc.contains("More actions", ignoreCase = true)) {
                     val r = Rect()
                     n.getBoundsInScreen(r)
                     if (r.centerY() in minY..maxY) {
@@ -323,6 +325,53 @@ class AssistantAccessibilityService : AccessibilityService() {
             return false
         }
         return scanHeader(root)
+    }
+
+    fun clickChatListContact(query: String): Boolean {
+        if (query.isBlank() || hasBottomMessageBox()) return false
+        val root = getPackageRootOrActive("dynamite") ?: rootInActiveWindow ?: return false
+        val win = Rect()
+        root.getBoundsInScreen(win)
+        if (win.width() <= 100) win.set(getWindowBounds())
+        val minY = (win.top + win.height() * 0.17f).toInt()
+        val maxY = (win.top + win.height() * 0.85f).toInt()
+        var found: AccessibilityNodeInfo? = null
+        fun scan(n: AccessibilityNodeInfo) {
+            if (found != null) return
+            if (n.isVisibleToUser && !n.isEditable) {
+                val t = n.text?.toString().orEmpty()
+                val d = n.contentDescription?.toString().orEmpty()
+                if (t.contains(query, ignoreCase = true) || d.contains(query, ignoreCase = true)) {
+                    val r = Rect()
+                    n.getBoundsInScreen(r)
+                    if (r.centerY() in minY..maxY) {
+                        found = n
+                        return
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { scan(it) }
+            }
+        }
+        scan(root)
+        val target = found ?: return false
+        clickOrTapNode(target)
+        return true
+    }
+
+    fun clickFirstEditable(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        fun findEd(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (n.isVisibleToUser && n.isEditable) return n
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { findEd(it)?.let { res -> return res } }
+            }
+            return null
+        }
+        val ed = findEd(root) ?: return false
+        clickOrTapNode(ed)
+        return true
     }
 
     fun clickBottomSendButton(): Boolean {

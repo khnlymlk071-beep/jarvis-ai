@@ -182,6 +182,7 @@ class JarvisBackgroundService : Service() {
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
+                com.aiassistant.device.voice.VoiceManager.ensureMicReady(applicationContext)
                 sr.startListening(intent)
             } catch (_: Throwable) {
                 if (!deferred.isCompleted) deferred.complete("")
