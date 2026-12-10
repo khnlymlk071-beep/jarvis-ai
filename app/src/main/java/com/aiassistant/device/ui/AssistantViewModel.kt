@@ -1040,14 +1040,21 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 (twoWordsHint.isNotBlank() && acc.isChatHeaderMatching(twoWordsHint)) ||
                                 (firstWord.isNotBlank() && acc.isChatHeaderMatching(firstWord))
 
-                            // State 1: Already inside the target conversation -> type, click leftmost Send, minimize to Freeform!
+                            // State 1: Already inside the target conversation -> type (no keyboard jump), click Send once, verify box cleared, then Freeform!
                             if (hasBox && (headerMatches || (isGroupChatSend && targetName.isBlank()))) {
                                 acc.typeIntoFocusedOrEditable(msgBody, submitSearch = false, bottomOnly = true)
-                                kotlinx.coroutines.delay(80)
+                                kotlinx.coroutines.delay(140)
                                 if (!acc.clickBottomSendButton()) {
                                     acc.tapNextToBottomBox()
                                 }
-                                kotlinx.coroutines.delay(100)
+                                kotlinx.coroutines.delay(150)
+                                if (!acc.isBottomBoxEmpty()) {
+                                    // Retry Send once if text is still sitting in the input box
+                                    if (!acc.clickBottomSendButton()) {
+                                        acc.tapNextToBottomBox()
+                                    }
+                                    kotlinx.coroutines.delay(150)
+                                }
                                 acc.moveCurrentAppToFreeform("Chat")
                                 sent = true
                                 break
@@ -1123,12 +1130,27 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         if (!sent && acc.hasBottomMessageBox()) {
                             acc.typeIntoFocusedOrEditable(msgBody, submitSearch = false, bottomOnly = true)
-                            kotlinx.coroutines.delay(80)
+                            kotlinx.coroutines.delay(140)
                             if (!acc.clickBottomSendButton()) acc.tapNextToBottomBox()
-                            kotlinx.coroutines.delay(100)
-                            acc.moveCurrentAppToFreeform("Chat")
+                            kotlinx.coroutines.delay(150)
+                            if (acc.isBottomBoxEmpty()) {
+                                acc.moveCurrentAppToFreeform("Chat")
+                                sent = true
+                            }
+                        }
+                        if (!sent) {
+                            // One last Vision recovery attempt before reporting honest failure
+                            if (aiVisionRecoverStep("send message '$msgBody' to $targetName in Google Chat", acc)) {
+                                kotlinx.coroutines.delay(250)
+                                sent = acc.isBottomBoxEmpty()
+                            }
+                        }
+                        if (!sent) {
+                            reportAsyncOutcome(false, "⚠️ לא הצלחתי להשלים את השליחה ל$targetName (נעצר לפני השליחה הסופית). בדוק את המסך.", "GoogleChat")
                         }
                     }
+                } else {
+                    reportAsyncOutcome(false, "⚠️ שירות הנגישות כבוי — לא ניתן לשלוח אוטומטית ל$targetName.", "GoogleChat")
                 }
                 val retMatch = rxReturnTarget.find(q)
                 if (retMatch != null) {
@@ -1165,6 +1187,17 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             return "פרמטר הכנות והישירות עודכן ל-$pct%, אדוני."
         }
 
+        // 1a2. J.A.R.V.I.S. Subsystem Integrity Watchdog (Age of Ultron / Dark Knight inspired)
+        if (q == "בדיקת שלמות" || q == "מצב שלמות" || q == "בדיקת תקינות") {
+            val accOk = com.aiassistant.device.service.AssistantAccessibilityService.instance != null
+            val keyOk = prefs.apiKey.isNotBlank()
+            val cm = getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val netOk = cm.activeNetwork != null
+            val bm = getApplication<Application>().getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+            val bat = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            return "בדיקת שלמות מערכת: נגישות=${if (accOk) "תקין" else "כבוי!"}, מפתח AI=${if (keyOk) "מחובר" else "חסר!"}, רשת=${if (netOk) "מקוונת" else "מנותקת!"}, סוללה=${bat}%."
+        }
+
         // 1b. External Speakerphone Instant Control
         if (q.contains("רמקול חיצוני") || q == "הפעל רמקול" || q == "תדליק רמקול" || q == "תעביר לרמקול") {
             voiceManager.routeToExternalSpeaker(forceSpeaker = true)
@@ -1189,92 +1222,135 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 .trim()
             if (songName.isNotBlank()) {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+                    if (acc == null) {
+                        reportAsyncOutcome(false, "⚠️ שירות הנגישות כבוי — לא ניתן להוריד אוטומטית.", "SongDownload")
+                        return@launch
+                    }
                     val enc = java.net.URLEncoder.encode(songName, "UTF-8")
                     toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
-                    val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
-                    if (acc != null) {
-                        for (i in 0 until 28) {
-                            if (acc.getActivePackage().contains("youtube", ignoreCase = true)) break
-                            kotlinx.coroutines.delay(60)
-                        }
-                        kotlinx.coroutines.delay(650)
-                        // Dismiss YouTube popups if present
-                        acc.clickNodeByText("סגירה", skipEditable = true)
-                        var menuOpened = false
-                        for (mTry in 0 until 8) {
+
+                    // Wait up to 5s for YouTube search results to render
+                    var menuOpened = false
+                    for (w in 0 until 24) {
+                        if (acc.getActivePackage().contains("youtube", ignoreCase = true)) {
+                            acc.clickNodeByText("סגירה", skipEditable = true)
                             if (acc.clickFirstYouTubeVideoMenu()) {
                                 menuOpened = true
                                 break
                             }
-                            kotlinx.coroutines.delay(180)
                         }
-                        var copied = false
-                        if (menuOpened) {
-                            kotlinx.coroutines.delay(250)
-                            if (!acc.clickNodeByText("שיתוף", skipEditable = true).has("error") ||
-                                !acc.clickNodeByText("Share", skipEditable = true).has("error")) {
-                                kotlinx.coroutines.delay(300)
-                                if (!acc.clickNodeByText("העתקת הקישור", skipEditable = true).has("error") ||
-                                    !acc.clickNodeByText("העתק קישור", skipEditable = true).has("error") ||
-                                    !acc.clickNodeByText("העתק", skipEditable = true).has("error") ||
-                                    !acc.clickNodeByText("Copy link", skipEditable = true).has("error")) {
-                                    copied = true
-                                    kotlinx.coroutines.delay(180)
-                                }
-                            }
+                        kotlinx.coroutines.delay(200)
+                    }
+                    if (!menuOpened && aiVisionRecoverStep("open 3-dots menu of first video for '$songName'", acc)) {
+                        menuOpened = true
+                    }
+                    if (!menuOpened) {
+                        reportAsyncOutcome(false, "⚠️ נכשלתי ביוטיוב: לא נמצא תפריט 3 נקודות לסרטון '$songName'.", "SongDownload")
+                        return@launch
+                    }
+
+                    // Wait for Share -> Copy Link
+                    var shareClicked = false
+                    for (s in 0 until 10) {
+                        if (!acc.clickNodeByText("שיתוף", skipEditable = true).has("error") ||
+                            !acc.clickNodeByText("Share", skipEditable = true).has("error")) {
+                            shareClicked = true
+                            break
                         }
-                        // Open Lulaot (lulaot.co.il) directly and tap the red button -> ytmp3.gl
-                        toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://lulaot.co.il/"))
-                        kotlinx.coroutines.delay(900)
-                        // If on lulaot homepage, tap the YouTube-to-MP3 article first
-                        if (acc.clickNodeByText("הורדת MP3 מיוטיוב לחץ כאן", skipEditable = true).has("error")) {
+                        kotlinx.coroutines.delay(150)
+                    }
+                    if (!shareClicked) {
+                        reportAsyncOutcome(false, "⚠️ נכשלתי ביוטיוב: כפתור 'שיתוף' לא הופיע.", "SongDownload")
+                        return@launch
+                    }
+
+                    var copyClicked = false
+                    for (c in 0 until 12) {
+                        if (!acc.clickNodeByText("העתקת הקישור", skipEditable = true).has("error") ||
+                            !acc.clickNodeByText("העתק קישור", skipEditable = true).has("error") ||
+                            !acc.clickNodeByText("Copy link", skipEditable = true).has("error")) {
+                            copyClicked = true
+                            break
+                        }
+                        kotlinx.coroutines.delay(150)
+                    }
+                    kotlinx.coroutines.delay(200)
+                    val cm = getApplication<Application>().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    val clipUrl = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                    if (!copyClicked && !clipUrl.contains("youtu")) {
+                        reportAsyncOutcome(false, "⚠️ נכשלתי בהעתקת הקישור מיוטיוב.", "SongDownload")
+                        return@launch
+                    }
+
+                    // Open Lulaot directly and wait for red button -> ytmp3.gl
+                    toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://lulaot.co.il/"))
+                    var clickedRed = false
+                    for (lTry in 0 until 24) {
+                        val tStr = acc.dumpScreenTree().toString()
+                        if (tStr.contains("Convert", ignoreCase = true) || tStr.contains("youtube.com/watch", ignoreCase = true)) {
+                            clickedRed = true
+                            break
+                        }
+                        if (!acc.clickNodeByText("הורדת MP3 מיוטיוב לחץ כאן", skipEditable = true).has("error")) {
+                            clickedRed = true
+                            break
+                        }
+                        if (lTry == 6 || lTry == 12) {
                             acc.clickNodeByText("הורדת שירים מיוטיוב ל-MP3", skipEditable = true)
-                            kotlinx.coroutines.delay(800)
-                            for (rTry in 0 until 6) {
-                                if (!acc.clickNodeByText("הורדת MP3 מיוטיוב לחץ כאן", skipEditable = true).has("error")) break
-                                kotlinx.coroutines.delay(220)
-                            }
                         }
-                        // Wait for ytmp3.gl converter page to load ("Convert" button)
-                        var converterReady = false
-                        for (cTry in 0 until 22) {
-                            if (!acc.clickNodeByText("Convert", skipEditable = true).has("error") && false) break
-                            val treeStr = acc.dumpScreenTree().toString()
-                            if (treeStr.contains("Convert", ignoreCase = true) || treeStr.contains("youtube.com/watch", ignoreCase = true)) {
-                                converterReady = true
-                                break
-                            }
-                            kotlinx.coroutines.delay(220)
+                        kotlinx.coroutines.delay(250)
+                    }
+                    if (!clickedRed && !aiVisionRecoverStep("click red MP3 download button on Lulaot", acc)) {
+                        reportAsyncOutcome(false, "⚠️ נכשלתי בלולאות: הכפתור האדום להורדת MP3 לא נמצא.", "SongDownload")
+                        return@launch
+                    }
+
+                    // Wait for ytmp3.gl converter input + Convert button
+                    var converterReady = false
+                    for (cTry in 0 until 24) {
+                        val treeStr = acc.dumpScreenTree().toString()
+                        if (treeStr.contains("Convert", ignoreCase = true) || treeStr.contains("youtube.com/watch", ignoreCase = true)) {
+                            converterReady = true
+                            break
                         }
-                        if (converterReady) {
-                            // Focus the link box and paste the copied link
-                            acc.clickNodeByText("youtube.com/watch", skipEditable = false)
-                            kotlinx.coroutines.delay(150)
-                            if (copied) {
-                                acc.pasteClipboardIntoFocusedOrEditable()
-                            }
-                            kotlinx.coroutines.delay(200)
-                            // Fallback if clipboard paste didn't fill the box
-                            val cm = getApplication<Application>().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            val clipUrl = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                            if (clipUrl.contains("youtu")) {
-                                acc.typeIntoFocusedOrEditable(clipUrl, submitSearch = false)
-                                kotlinx.coroutines.delay(180)
-                            }
-                            acc.clickNodeByText("Convert", skipEditable = true)
-                            // Wait for conversion to finish and Download button to appear
-                            for (dTry in 0 until 25) {
-                                val tStr = acc.dumpScreenTree().toString()
-                                if (tStr.contains("Download", ignoreCase = true) && !tStr.contains("initializing conversion", ignoreCase = true)) {
-                                    voiceManager.speak("השיר מוכן להורדה בלולאות, אדוני. לחץ על Download.")
-                                    break
-                                }
-                                kotlinx.coroutines.delay(350)
-                            }
+                        kotlinx.coroutines.delay(250)
+                    }
+                    if (!converterReady) {
+                        reportAsyncOutcome(false, "⚠️ אתר ההמרה (ytmp3.gl) לא נטען בזמן.", "SongDownload")
+                        return@launch
+                    }
+
+                    acc.clickNodeByText("youtube.com/watch", skipEditable = false)
+                    kotlinx.coroutines.delay(150)
+                    val finalUrl = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                    if (finalUrl.contains("youtu")) {
+                        acc.typeIntoFocusedOrEditable(finalUrl, submitSearch = false)
+                    } else {
+                        acc.pasteClipboardIntoFocusedOrEditable()
+                    }
+                    kotlinx.coroutines.delay(180)
+                    if (acc.clickNodeByText("Convert", skipEditable = true).has("error")) {
+                        aiVisionRecoverStep("click blue Convert button", acc)
+                    }
+
+                    // Wait for Download button
+                    var downloadReady = false
+                    for (dTry in 0 until 26) {
+                        val tStr = acc.dumpScreenTree().toString()
+                        if (tStr.contains("Download", ignoreCase = true) && !tStr.contains("initializing conversion", ignoreCase = true)) {
+                            downloadReady = true
+                            break
                         }
+                        kotlinx.coroutines.delay(350)
+                    }
+                    if (downloadReady) {
+                        reportAsyncOutcome(true, "השיר '$songName' מוכן להורדה בלולאות, אדוני — לחץ על Download.", "SongDownload")
+                    } else {
+                        reportAsyncOutcome(false, "⚠️ ההמרה בלולאות עדיין רצה או נתקעה. בדוק את המסך ולחץ Download כשיופיע.", "SongDownload")
                     }
                 }
-                return "מחפש את '$songName' ביוטיוב ומכין להורדה דרך לולאות, אדוני."
+                return "מתחיל הורדת '$songName' דרך יוטיוב ולולאות, אדוני."
             }
         }
 
@@ -2076,6 +2152,55 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     val requestedTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     private var departureAlertJob: kotlinx.coroutines.Job? = null
+    private fun reportAsyncOutcome(success: Boolean, message: String, agentTag: String) {
+        if (!success) {
+            memoryManager.logAgentEvent(agentTag, "FAILED: $message")
+        }
+        _messages.value = _messages.value + ChatMessage(
+            role = if (success) MessageRole.ASSISTANT else MessageRole.TOOL_LOG,
+            toolName = if (success) null else agentTag,
+            text = message,
+            isError = !success
+        )
+        voiceManager.speak(message, instantLocal = true)
+    }
+
+    private suspend fun aiVisionRecoverStep(goal: String, acc: com.aiassistant.device.service.AssistantAccessibilityService): Boolean {
+        val tree = acc.dumpScreenTree().toString().take(3000)
+        val b64 = try { acc.captureScreenVisualBase64() } catch (_: Throwable) { null }
+        val parts = org.json.JSONArray()
+        if (!b64.isNullOrBlank()) {
+            parts.put(org.json.JSONObject().put("inlineData", org.json.JSONObject().put("mimeType", "image/jpeg").put("data", b64)))
+        }
+        parts.put(org.json.JSONObject().put("text",
+            "Look at the Android screen & UI tree. Goal: '$goal'. Reply with ONLY ONE command: CLICK:<exact button text> OR TAP:<x_percent_0_to_100>,<y_percent_0_to_100> OR BACK OR NONE.\nUI: $tree"
+        ))
+        val contents = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("parts", parts))
+        val reply = apiClient.generateContent(prefs.getPrimaryApiKey(), "gemini-2.5-flash-lite", "Return only one action command.", contents, org.json.JSONArray(), true)
+            .getOrNull()?.text?.trim().orEmpty()
+        if (reply.startsWith("CLICK:", ignoreCase = true)) {
+            val txt = reply.substringAfter(":").trim()
+            if (txt.isNotBlank() && !acc.clickNodeByText(txt, skipEditable = false).has("error")) {
+                memoryManager.logAgentEvent("VisionRecover", "Clicked '$txt' for $goal")
+                return true
+            }
+        } else if (reply.startsWith("TAP:", ignoreCase = true)) {
+            val coords = reply.substringAfter(":").trim().split(",")
+            val xp = coords.getOrNull(0)?.trim()?.toFloatOrNull()
+            val yp = coords.getOrNull(1)?.trim()?.toFloatOrNull()
+            if (xp != null && yp != null) {
+                val wb = acc.getWindowBounds()
+                acc.tapAt(wb.left + wb.width() * (xp / 100f), wb.top + wb.height() * (yp / 100f))
+                memoryManager.logAgentEvent("VisionRecover", "Tapped ($xp%, $yp%) for $goal")
+                return true
+            }
+        } else if (reply.equals("BACK", ignoreCase = true)) {
+            acc.performGlobal("back")
+            return true
+        }
+        return false
+    }
+
     suspend fun selfHealClick(goal: String, pkg: String): Boolean {
         val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance ?: return false
         val cacheKey = "ui_heal_${pkg}_${goal.hashCode()}"

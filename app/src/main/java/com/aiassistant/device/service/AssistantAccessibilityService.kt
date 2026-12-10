@@ -183,6 +183,16 @@ class AssistantAccessibilityService : AccessibilityService() {
         return findFirstEditable(root) != null
     }
 
+    fun isBottomBoxEmpty(): Boolean {
+        val root = getPackageRootOrActive("dynamite") ?: return false
+        val bottom = findLastEditable(root) ?: return false
+        val t = bottom.text?.toString().orEmpty().trim()
+        val hint = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            bottom.hintText?.toString().orEmpty().trim()
+        } else ""
+        return t.isEmpty() || (hint.isNotEmpty() && t == hint) || t.contains("ההיסטוריה")
+    }
+
     fun hasBottomMessageBox(): Boolean {
         val root = getPackageRootOrActive("dynamite") ?: return false
         val win = Rect()
@@ -655,7 +665,9 @@ class AssistantAccessibilityService : AccessibilityService() {
             root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: bottomEdit ?: findFirstEditable(root)
         } ?: return JSONObject().put("error", "No editable input field found on screen.")
 
-        editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!bottomOnly) {
+            editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
         editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
