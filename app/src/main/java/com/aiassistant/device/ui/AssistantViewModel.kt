@@ -1061,7 +1061,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             }
 
                             // State 3: On "הוספת אנשים" / "סיום" confirmation screen -> tap "סיום"
-                            if (screenDump.contains("הוספת אנשים") || screenDump.contains(""סיום"") || screenDump.contains(""Done"")) {
+                            if (screenDump.contains("הוספת אנשים") || screenDump.contains("סיום") || screenDump.contains("Done")) {
                                 if (!acc.clickNodeByText("סיום", skipEditable = true).has("error") ||
                                     !acc.clickNodeByText("Done", skipEditable = true).has("error")) {
                                     kotlinx.coroutines.delay(105)
