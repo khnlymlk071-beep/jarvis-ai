@@ -1841,7 +1841,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val prompt = "Given this Android UI tree, what is the EXACT text or contentDescription of the single clickable button to tap next to achieve '$goal'? Reply with ONLY the exact button text, nothing else.\nUI: $tree"
         val contents = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt))))
         val btnText = apiClient.generateContent(prefs.apiKey, "gemini-2.5-flash-lite", "Return only exact button text.", contents, org.json.JSONArray(), true)
-            .getOrNull()?.text?.trim()?.replace(""", "")?.take(40).orEmpty()
+            .getOrNull()?.text?.trim()?.replace("\"", "")?.take(40).orEmpty()
         if (btnText.isNotBlank() && !acc.clickNodeByText(btnText, skipEditable = true).has("error")) {
             memoryManager.saveFact(cacheKey, btnText)
             memoryManager.logAgentEvent("SelfHealUI", "Learned '$btnText' for $pkg ($goal)")
