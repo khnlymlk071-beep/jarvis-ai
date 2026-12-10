@@ -291,12 +291,36 @@ class AssistantAccessibilityService : AccessibilityService() {
         return true
     }
 
+    fun isChatHeaderMatching(query: String): Boolean {
+        if (query.isBlank()) return false
+        val root = getPackageRootOrActive("dynamite") ?: return false
+        val win = Rect()
+        root.getBoundsInScreen(win)
+        if (win.width() <= 100) win.set(getWindowBounds())
+        val maxY = (win.top + win.height() * 0.28f).toInt()
+        fun scanHeader(n: AccessibilityNodeInfo): Boolean {
+            val t = n.text?.toString().orEmpty()
+            val d = n.contentDescription?.toString().orEmpty()
+            if (t.contains(query, ignoreCase = true) || d.contains(query, ignoreCase = true)) {
+                val r = Rect()
+                n.getBoundsInScreen(r)
+                if (r.centerY() <= maxY) return true
+            }
+            for (i in 0 until n.childCount) {
+                val c = n.getChild(i) ?: continue
+                if (scanHeader(c)) return true
+            }
+            return false
+        }
+        return scanHeader(root)
+    }
+
     fun clickBottomSendButton(): Boolean {
         val root = getPackageRootOrActive("dynamite") ?: return false
         val win = Rect()
         root.getBoundsInScreen(win)
         if (win.width() <= 100) win.set(getWindowBounds())
-        val minY = (win.top + win.height() * 0.62f).toInt()
+        val minY = (win.top + win.height() * 0.28f).toInt()
         val sendLabels = listOf("שליחת הודעה", "שלח הודעה", "שליחה", "שלח", "Send message", "Send")
         for (lbl in sendLabels) {
             val node = findBottomNodeByText(root, lbl, minY)
@@ -332,30 +356,33 @@ class AssistantAccessibilityService : AccessibilityService() {
         val bottom = findLastEditable(root) ?: return
         val editRect = Rect()
         bottom.getBoundsInScreen(editRect)
-        val isRtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
-        // Look for clickable icon button on the send side of the bottom EditText
-        val sendIcon = findClickableNearY(root, editRect.centerY(), editRect, isRtl)
+        val isRtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL ||
+            editRect.left > win.left + win.width() * 0.15f
+        val candidates = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+        fun collectNearY(node: AccessibilityNodeInfo) {
+            if (node.isVisibleToUser && node.isClickable && !node.isEditable) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                val desc = node.contentDescription?.toString().orEmpty()
+                val isEmoji = desc.contains("אימוג", ignoreCase = true) || desc.contains("emoji", ignoreCase = true) || desc.contains("סמיילי")
+                if (!isEmoji && kotlin.math.abs(r.centerY() - editRect.centerY()) < 80 && r.width() in 24..190) {
+                    if (isRtl && r.centerX() < editRect.left) candidates.add(r.centerX() to node)
+                    if (!isRtl && r.centerX() > editRect.right) candidates.add(r.centerX() to node)
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { collectNearY(it) }
+            }
+        }
+        collectNearY(root)
+        // Pick the OUTERMOST icon (leftmost in RTL, rightmost in LTR) so we NEVER tap Emoji inside the input pill
+        val sendIcon = if (isRtl) candidates.minByOrNull { it.first }?.second else candidates.maxByOrNull { it.first }?.second
         if (sendIcon != null) {
             clickOrTapNode(sendIcon)
             return
         }
-        val targetX = if (isRtl) (win.left + win.width() * 0.08f) else (win.right - win.width() * 0.08f)
+        val targetX = if (isRtl) (win.left + win.width() * 0.07f) else (win.right - win.width() * 0.07f)
         tapAt(targetX, editRect.centerY().toFloat())
-    }
-
-    private fun findClickableNearY(node: AccessibilityNodeInfo, targetY: Int, editRect: Rect, isRtl: Boolean): AccessibilityNodeInfo? {
-        if (node.isClickable && !node.isEditable) {
-            val r = Rect()
-            node.getBoundsInScreen(r)
-            if (kotlin.math.abs(r.centerY() - targetY) < 70 && r.width() in 24..180) {
-                if (isRtl && r.centerX() < editRect.left) return node
-                if (!isRtl && r.centerX() > editRect.right) return node
-            }
-        }
-        for (i in 0 until node.childCount) {
-            node.getChild(i)?.let { c -> findClickableNearY(c, targetY, editRect, isRtl)?.let { return it } }
-        }
-        return null
     }
 
     private fun getPackageRootOrActive(pkgHint: String): AccessibilityNodeInfo? {

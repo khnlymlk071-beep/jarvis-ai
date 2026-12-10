@@ -92,7 +92,7 @@ class JarvisBackgroundService : Service() {
                     if (norm.contains("גרוויס") || norm.contains("גארוויס") || norm.contains("jarvis")) {
                         val ack = voiceManager.randomWakeAck(prefs.assistantName)
                         val done = CompletableDeferred<Unit>()
-                        voiceManager.speak(ack) { done.complete(Unit) }
+                        voiceManager.speak(ack, instantLocal = true) { done.complete(Unit) }
                         done.await()
                     }
                     delay(200)

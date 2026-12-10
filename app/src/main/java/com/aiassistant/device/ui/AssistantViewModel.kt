@@ -124,6 +124,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var monitorJob: Job? = null
     private var liveClient: GeminiLiveClient? = null
     private var preWarmedRecognizer: SpeechRecognizer? = null
+    private val contactLookupCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val rxStripReturn: Regex = Regex("\\s*(?:ואז\\s+)?(?:חזור|תחזור)\\s+(?:ל|אל\\s+)?.+$")
     private val rxWhitespace: Regex = Regex("\\s+")
     private val rxReturnTarget: Regex = Regex("(?:ואז|ו)?(?:חזור|תחזור)\\s+(?:ל|אל\\s+)?(.+)$")
@@ -549,7 +550,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = trimmed)
             val ack = voiceManager.randomWakeAck(prefs.assistantName)
             _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = ack)
-            voiceManager.speak(ack)
+            voiceManager.speak(ack, instantLocal = true)
             return
         }
         _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = trimmed)
@@ -567,7 +568,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     fastReply in listOf("כן אדוני?", "לשירותך, בוס.") -> fastReply
                     else -> "בוצע, אדוני."
                 }
-                voiceManager.speak(instantVoiceAck)
+                voiceManager.speak(instantVoiceAck, instantLocal = true)
             }
             return
         }
@@ -580,7 +581,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             )
             return
         }
-        val specialistHint = detectSpecialistAppContext(trimmed)
+        val expandedInput = when (trimmed.trim()) {
+            "פרוטוקול מסיבה" -> "הפעל פרוטוקול מסיבה (House Party): סרוק במקביל התראות דחופות, פגישות קרובות ביומן ובדיקת מערכת מלאה, והצג דוח מצב מבצעי קצר."
+            "פרוטוקול סדר", "סדר לי את היום" -> "בצע פרוטוקול סדר בהשראת OS1: סרוק התראות שלא נקראו, בדוק משימות ויומן להיום, וסכם ב-3 נקודות מה חשוב לשמור ומה אפשר לנקות."
+            else -> trimmed
+        }
+        val specialistHint = detectSpecialistAppContext(expandedInput)
         val isTaskMode = (_chatMode.value == 1) || isMultiStepTaskRequest(trimmed)
         val chosenModel = if (isTaskMode) prefs.seniorAdvisorModel else prefs.modelName
         val tarsTone = "הגדרות אישיות בזמן אמת (TARS/JARVIS): רמת הומור ושנינות = ${prefs.humorLevel}%, רמת ישירות וכנות = ${prefs.honestyLevel}%. התאם את הטון שלך בדיוק לאחוזים אלה."
@@ -913,9 +919,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 computedTwoWords = twoWords
                 computedFirstWord = words[0]
                 val knownFromContacts2 = if (twoWords.isNotBlank()) {
-                    try {
+                    contactLookupCache[twoWords] ?: try {
                         val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(twoWords).optJSONArray("matches")
-                        arr?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
+                        arr?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }?.also { contactLookupCache[twoWords] = it }
                     } catch (_: Throwable) { null }
                 } else null
                 val knownFromMemory2 = if (twoWords.isNotBlank()) memoryManager.getFact("chat_contact_$twoWords")?.takeIf { it.isNotBlank() } else null
@@ -991,21 +997,24 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     if (!notifRes.has("error")) return@launch
                 }
 
-                // Tier 3: Fast Opener + Bottom Tab Switch (Tab 2 Personal Chats / Tab 3 Spaces) + Tap + Type + Send + Freeform Window
+                // Tier 3: State-Aware Visual/UI Loop ("רואה בעיניים" — observes current screen state before every action)
                 val fgAgeMs = System.currentTimeMillis() - com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundTimestampMs
                 val autoReturnPkg = if (fgAgeMs in 0..20_000L) com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundPackage else null
                 val targetAppForSend = if (isTikTokSend) "TikTok" else "Chat"
-                toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", targetAppForSend))
+                val expectedPkg = if (isTikTokSend) "com.zhiliaoapp.musically" else "com.google.android.apps.dynamite"
                 val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+                if (acc == null || !acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) {
+                    toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", targetAppForSend))
+                }
                 if (acc != null) {
-                    val expectedPkg = if (isTikTokSend) "com.zhiliaoapp.musically" else "com.google.android.apps.dynamite"
-                    for (waitPkg in 0 until 25) {
+                    for (waitPkg in 0 until 22) {
                         if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
                         kotlinx.coroutines.delay(45)
                     }
-                    kotlinx.coroutines.delay(140)
+                    kotlinx.coroutines.delay(75)
+
                     if (isTikTokSend) {
-                        kotlinx.coroutines.delay(200)
+                        kotlinx.coroutines.delay(180)
                         val inboxLabels = listOf("תיבת דואר", "דואר נכנס", "הודעות", "Inbox", "Messages")
                         for (lbl in inboxLabels) {
                             if (!acc.clickNodeByText(lbl).has("error")) {
@@ -1013,92 +1022,111 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 break
                             }
                         }
+                        if (targetName.isNotBlank()) acc.clickNodeByText(targetName)
+                        kotlinx.coroutines.delay(250)
+                        if (acc.hasBottomMessageBox()) {
+                            acc.typeIntoFocusedOrEditable(msgBody, submitSearch = true, bottomOnly = true)
+                            kotlinx.coroutines.delay(70)
+                            if (!acc.clickBottomSendButton()) acc.tapNextToBottomBox()
+                        }
                     } else {
-                        // Immediately switch to Tab 2 (Personal Chats) or Tab 3 (Spaces/Groups)
-                        acc.clickGoogleChatBottomTab(isSpaces = isGroupChatSend)
-                        kotlinx.coroutines.delay(160)
-                    }
+                        var sent = false
+                        var tabSwitched = false
+                        var searched = false
+                        for (step in 0 until 12) {
+                            val screenDump = acc.dumpScreenTree().toString()
+                            val hasBox = acc.hasBottomMessageBox()
+                            val headerMatches = (targetName.isNotBlank() && acc.isChatHeaderMatching(targetName)) ||
+                                (twoWordsHint.isNotBlank() && acc.isChatHeaderMatching(twoWordsHint)) ||
+                                (firstWord.isNotBlank() && acc.isChatHeaderMatching(firstWord))
 
-                    var clickedName: String? = null
-                    var finalBody = msgBody
-                    // Quick direct click on the chat/group in the Tab 2 / Tab 3 list
-                    for (attempt in 0 until 7) {
-                        if (targetName.isNotBlank() && !acc.clickNodeByText(targetName).has("error")) {
-                            clickedName = targetName
-                            break
-                        }
-                        if (twoWordsHint.isNotBlank() && twoWordsHint != targetName && !acc.clickNodeByText(twoWordsHint).has("error")) {
-                            clickedName = twoWordsHint
-                            break
-                        }
-                        if (firstWord.isNotBlank() && firstWord != targetName && !acc.clickNodeByText(firstWord).has("error")) {
-                            clickedName = firstWord
-                            break
-                        }
-                        if (isGroupChatSend && targetName.isBlank()) {
-                            // No group name specified: tap first group row in Spaces
-                            val wb = acc.getWindowBounds()
-                            acc.tapAt(wb.centerX().toFloat(), wb.top + wb.height() * 0.25f)
-                            clickedName = "הקבוצה"
-                            break
-                        }
-                        kotlinx.coroutines.delay(55)
-                    }
-
-                    // Fallback: search bar / New chat only if not visible in the tab list
-                    if (clickedName == null && targetName.isNotBlank()) {
-                        val searchClicked = !acc.clickNodeByText("חיפוש בצ'אט", skipEditable = false).has("error") ||
-                            !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
-                            !acc.clickNodeByText("Search in chat", skipEditable = false).has("error") ||
-                            !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
-                            !acc.clickNodeByText("New chat", skipEditable = false).has("error")
-                        if (searchClicked) {
-                            kotlinx.coroutines.delay(140)
-                            acc.typeIntoFocusedOrEditable(targetName, submitSearch = true)
-                            kotlinx.coroutines.delay(160)
-                            for (attempt in 0 until 8) {
-                                kotlinx.coroutines.delay(70)
-                                if (acc.clickContactResultBelowSearch(targetName)) {
-                                    clickedName = targetName
-                                    break
+                            // State 1: Already inside the target conversation -> type, click leftmost Send, minimize to Freeform!
+                            if (hasBox && (headerMatches || (isGroupChatSend && targetName.isBlank()))) {
+                                acc.typeIntoFocusedOrEditable(msgBody, submitSearch = false, bottomOnly = true)
+                                kotlinx.coroutines.delay(80)
+                                if (!acc.clickBottomSendButton()) {
+                                    acc.tapNextToBottomBox()
                                 }
-                                if (firstWord.isNotBlank() && targetName != firstWord && acc.clickContactResultBelowSearch(firstWord)) {
-                                    clickedName = firstWord
-                                    break
-                                }
-                            }
-                        }
-                    }
-
-                    if (clickedName != null) {
-                        var readyToType = false
-                        for (w in 0 until 18) {
-                            if (acc.hasBottomMessageBox()) {
-                                readyToType = true
+                                kotlinx.coroutines.delay(100)
+                                acc.moveCurrentAppToFreeform("Chat")
+                                sent = true
                                 break
                             }
-                            if (w == 2 || w == 6 || w == 10) {
+
+                            // State 2: Inside a DIFFERENT conversation -> go Back to chat list
+                            if (hasBox && !headerMatches) {
+                                acc.performGlobal("back")
+                                kotlinx.coroutines.delay(105)
+                                continue
+                            }
+
+                            // State 3: On "הוספת אנשים" / "סיום" confirmation screen -> tap "סיום"
+                            if (screenDump.contains("הוספת אנשים") || screenDump.contains(""סיום"") || screenDump.contains(""Done"")) {
                                 if (!acc.clickNodeByText("סיום", skipEditable = true).has("error") ||
                                     !acc.clickNodeByText("Done", skipEditable = true).has("error")) {
-                                    kotlinx.coroutines.delay(120)
+                                    kotlinx.coroutines.delay(105)
+                                    continue
                                 }
                             }
-                            kotlinx.coroutines.delay(55)
-                        }
-                        if (!readyToType && selfHealClick("open chat or confirm recipient $clickedName", expectedPkg)) {
-                            kotlinx.coroutines.delay(180)
-                            readyToType = acc.hasBottomMessageBox()
-                        }
-                        if (readyToType) {
-                            acc.typeIntoFocusedOrEditable(finalBody, submitSearch = true, bottomOnly = true)
-                            kotlinx.coroutines.delay(70)
-                            if (!acc.clickBottomSendButton()) {
-                                acc.tapNextToBottomBox()
+
+                            // State 4: Target contact/group is visible on screen right now -> tap it directly
+                            var tappedContact = false
+                            if (targetName.isNotBlank() && !acc.clickNodeByText(targetName).has("error")) {
+                                tappedContact = true
+                            } else if (twoWordsHint.isNotBlank() && twoWordsHint != targetName && !acc.clickNodeByText(twoWordsHint).has("error")) {
+                                tappedContact = true
+                            } else if (firstWord.isNotBlank() && firstWord != targetName && !acc.clickNodeByText(firstWord).has("error")) {
+                                tappedContact = true
                             }
+                            if (tappedContact) {
+                                kotlinx.coroutines.delay(105)
+                                continue
+                            }
+
+                            // State 5: Switch to the right bottom tab (Tab 2 Personal Chats / Tab 3 Spaces) if not switched yet
+                            if (!tabSwitched) {
+                                acc.clickGoogleChatBottomTab(isSpaces = isGroupChatSend)
+                                tabSwitched = true
+                                kotlinx.coroutines.delay(105)
+                                if (isGroupChatSend && targetName.isBlank()) {
+                                    val wb = acc.getWindowBounds()
+                                    acc.tapAt(wb.centerX().toFloat(), wb.top + wb.height() * 0.25f)
+                                    kotlinx.coroutines.delay(105)
+                                }
+                                continue
+                            }
+
+                            // State 6: Not visible on Tab 2/3 -> use Search or New Chat
+                            if (!searched && targetName.isNotBlank()) {
+                                val searchClicked = !acc.clickNodeByText("חיפוש בצ'אט", skipEditable = false).has("error") ||
+                                    !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
+                                    !acc.clickNodeByText("Search in chat", skipEditable = false).has("error") ||
+                                    !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
+                                    !acc.clickNodeByText("New chat", skipEditable = false).has("error")
+                                if (searchClicked) {
+                                    searched = true
+                                    kotlinx.coroutines.delay(95)
+                                    acc.typeIntoFocusedOrEditable(targetName, submitSearch = true)
+                                    kotlinx.coroutines.delay(180)
+                                    acc.clickContactResultBelowSearch(targetName)
+                                    kotlinx.coroutines.delay(95)
+                                    continue
+                                }
+                            }
+
+                            // State 7: Stuck on unfamiliar screen -> Vision/UI self-heal ("רואה בעיניים")
+                            if (selfHealClick("open chat with $targetName and send message", expectedPkg)) {
+                                kotlinx.coroutines.delay(180)
+                            } else {
+                                kotlinx.coroutines.delay(100)
+                            }
+                        }
+                        if (!sent && acc.hasBottomMessageBox()) {
+                            acc.typeIntoFocusedOrEditable(msgBody, submitSearch = false, bottomOnly = true)
+                            kotlinx.coroutines.delay(80)
+                            if (!acc.clickBottomSendButton()) acc.tapNextToBottomBox()
                             kotlinx.coroutines.delay(100)
-                            if (!isTikTokSend) {
-                                acc.moveCurrentAppToFreeform("Chat")
-                            }
+                            acc.moveCurrentAppToFreeform("Chat")
                         }
                     }
                 }

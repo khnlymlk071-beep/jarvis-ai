@@ -110,7 +110,7 @@ class VoiceManager(context: Context) {
         var isSpeaking: Boolean = false
     }
 
-    fun speak(text: String, onDone: (() -> Unit)? = null) {
+    fun speak(text: String, instantLocal: Boolean = false, onDone: (() -> Unit)? = null) {
         isSpeaking = true
         val wrappedDone: () -> Unit = {
             isSpeaking = false
@@ -136,6 +136,8 @@ class VoiceManager(context: Context) {
                     withContext(Dispatchers.Main) { speakWithAndroidTts(text, wrappedDone) }
                 }
             }
+        } else if (instantLocal && ttsReady) {
+            speakWithAndroidTts(text, wrappedDone)
         } else if (prefs.apiKey.isNotBlank()) {
             CoroutineScope(Dispatchers.IO).launch {
                 val key = prefs.getPrimaryApiKey()
