@@ -440,6 +440,14 @@ private val mapHttpClient: OkHttpClient by lazy {
         .build()
 }
 
+private val busHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(2, 30, TimeUnit.SECONDS))
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build()
+}
+
 private val tileBitmapCache = android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(64)
 
 private fun estimateZoom(a: Pair<Double, Double>, b: Pair<Double, Double>): Int {
@@ -833,14 +841,20 @@ private suspend fun calculateSmartRoute(
                     poly.add(pt.getDouble(1) to pt.getDouble(0))
                 }
             }
-            val distKm = "%.1f".format(route.getDouble("distance") / 1000.0)
-            val durMin = kotlin.math.max(1, (route.getDouble("duration") / 60.0).toInt())
+            val distMeters = route.getDouble("distance")
+            val distKm = "%.1f".format(distMeters / 1000.0)
+            val durMin = if (isWalking) {
+                kotlin.math.max(1, kotlin.math.round(distMeters / 75.0).toInt())
+            } else {
+                kotlin.math.max(1, (route.getDouble("duration") / 60.0).toInt())
+            }
+            val durLabel = if (durMin >= 60) "${durMin / 60} שעות ו-${durMin % 60} דקות" else "$durMin דקות"
             val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
             val etaCal = Calendar.getInstance().apply { add(Calendar.MINUTE, durMin) }
 
             if (isWalking) {
                 val stepsText = buildString {
-                    appendLine("מרחק הליכה: $distKm קילומטר | זמן משוער: $durMin דקות")
+                    appendLine("מרחק הליכה: $distKm קילומטר | זמן משוער: $durLabel")
                     appendLine("הגעה משוערת: ${sdf.format(etaCal.time)}")
                     appendLine()
                     val legs = route.optJSONArray("legs")
@@ -869,7 +883,7 @@ private suspend fun calculateSmartRoute(
                     }
                     departNote = "כדי להגיע ב-${desiredArrival.trim()} — צא ב-${sdf.format(depCal.time)} (זמן נסיעה: $durMin דק')"
                 }
-                val summary = "יעד: $destQuery\nמרחק: $distKm קילומטר | זמן נסיעה משוער: $durMin דקות\n$departNote"
+                val summary = "יעד: $destQuery\nמרחק: $distKm קילומטר | זמן נסיעה משוער: $durLabel\n$departNote"
                 return@coroutineScope RouteOutput(summary, start, end, poly)
             }
         }
@@ -887,8 +901,8 @@ private fun fetchBusLineDirections(line: String): List<BusDirectionOption> {
     )
     for (url in urls) {
         try {
-            val body = mapHttpClient.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-            if (body.isBlank()) continue
+            val body = busHttpClient.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            if (!body.trim().startsWith("[")) continue
             val arr = JSONArray(body)
             val seen = linkedMapOf<String, BusDirectionOption>()
             for (i in 0 until arr.length()) {
@@ -898,13 +912,13 @@ private fun fetchBusLineDirections(line: String): List<BusDirectionOption> {
                 val dir = o.optString("route_direction", "").trim()
                 val agency = o.optString("agency_name", "").trim()
                 if (rid > 0 && longName.isNotBlank()) {
-                    val key = "$longName|$dir"
+                    val key = "$longName|$dir|$agency"
                     if (!seen.containsKey(key)) {
                         seen[key] = BusDirectionOption(rid, longName.replace("<->", "←"), agency)
                     }
                 }
             }
-            if (seen.isNotEmpty()) return seen.values.take(6)
+            if (seen.isNotEmpty()) return seen.values.take(8)
         } catch (_: Throwable) {}
     }
     return emptyList()
@@ -929,9 +943,20 @@ private fun fetchNearestStopAndNext3Buses(
     return try {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         // 1. Find a ride for this gtfs_route_id today to get all stops along this exact direction
-        val ridesUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=3"
-        val ridesBody = mapHttpClient.newCall(Request.Builder().url(ridesUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-        val ridesArr = JSONArray(ridesBody)
+        val ridesUrls = listOf(
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=3",
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=id%20desc&limit=3"
+        )
+        var ridesArr = JSONArray()
+        for (ru in ridesUrls) {
+            val rb = try {
+                busHttpClient.newCall(Request.Builder().url(ru).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            } catch (_: Throwable) { "" }
+            if (rb.trim().startsWith("[")) {
+                val parsed = JSONArray(rb)
+                if (parsed.length() > 0) { ridesArr = parsed; break }
+            }
+        }
         var bestStopName = ""
         var bestStopCode = ""
         var bestStopId = -1L
@@ -942,8 +967,10 @@ private fun fetchNearestStopAndNext3Buses(
             val sampleRideId = ridesArr.getJSONObject(0).optLong("id", -1L)
             if (sampleRideId > 0) {
                 val rsUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_ride_id=$sampleRideId&limit=120"
-                val rsBody = mapHttpClient.newCall(Request.Builder().url(rsUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-                val rsArr = JSONArray(rsBody)
+                val rsBody = try {
+                    busHttpClient.newCall(Request.Builder().url(rsUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+                } catch (_: Throwable) { "" }
+                val rsArr = if (rsBody.trim().startsWith("[")) JSONArray(rsBody) else JSONArray()
                 for (i in 0 until rsArr.length()) {
                     val st = rsArr.getJSONObject(i)
                     val sLat = st.optDouble("gtfs_stop__lat", Double.NaN)
@@ -969,14 +996,17 @@ private fun fetchNearestStopAndNext3Buses(
         // 2. Get next 3 planned/actual arrivals at that exact stop for this route
         val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date())
         val endDayIso = "${today}T23:59:59"
+        val startDayIso = "${today}T00:00:00"
         val arrUrls = listOf(
             "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_stop_id=$bestStopId&gtfs_route_id=${option.routeId}&arrival_time_from=$nowIso&arrival_time_to=$endDayIso&order_by=arrival_time%20asc&limit=15",
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_stop_id=$bestStopId&gtfs_route_id=${option.routeId}&order_by=arrival_time%20asc&limit=15"
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_stop_id=$bestStopId&gtfs_route_id=${option.routeId}&arrival_time_from=$startDayIso&arrival_time_to=$endDayIso&order_by=arrival_time%20asc&limit=15"
         )
         val nextTimes = mutableListOf<String>()
         for (arrUrl in arrUrls) {
-            val arrBody = mapHttpClient.newCall(Request.Builder().url(arrUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-            if (arrBody.isBlank()) continue
+            val arrBody = try {
+                busHttpClient.newCall(Request.Builder().url(arrUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            } catch (_: Throwable) { "" }
+            if (!arrBody.trim().startsWith("[")) continue
             val arrList = JSONArray(arrBody)
             for (i in 0 until arrList.length()) {
                 val tRaw = arrList.getJSONObject(i).optString("arrival_time", "")

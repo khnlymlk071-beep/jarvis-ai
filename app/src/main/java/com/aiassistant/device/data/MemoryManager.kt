@@ -74,6 +74,11 @@ class MemoryManager(context: Context) {
     }
     private val prefs = context.getSharedPreferences("jarvis_memory_store", Context.MODE_PRIVATE)
 
+    fun getFact(key: String): String? {
+        val cleanKey = key.trim().lowercase().replace(" ", "_")
+        return prefs.getString(cleanKey, null)
+    }
+
     fun saveFact(key: String, fact: String): JSONObject {
         val cleanKey = key.trim().lowercase().replace(" ", "_")
         prefs.edit().putString(cleanKey, fact.trim()).apply()

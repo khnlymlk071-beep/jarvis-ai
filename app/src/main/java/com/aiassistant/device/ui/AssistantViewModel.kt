@@ -982,15 +982,25 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         if (clickedName != null) {
                             var readyToType = false
-                            for (w in 0 until 22) {
+                            for (w in 0 until 24) {
                                 kotlinx.coroutines.delay(90)
                                 if (acc.hasBottomMessageBox()) {
                                     readyToType = true
                                     break
                                 }
+                                if (w == 1 || w == 4 || w == 8 || w == 12) {
+                                    if (!acc.clickNodeByText("סיום", skipEditable = true).has("error") ||
+                                        !acc.clickNodeByText("Done", skipEditable = true).has("error")) {
+                                        kotlinx.coroutines.delay(180)
+                                    }
+                                }
                                 if (w == 2 || w == 6 || w == 10) {
                                     acc.clickContactResultBelowSearch(clickedName)
                                 }
+                            }
+                            if (!readyToType && selfHealClick("open chat or confirm recipient $clickedName", expectedPkg)) {
+                                kotlinx.coroutines.delay(250)
+                                readyToType = acc.hasBottomMessageBox()
                             }
                             if (readyToType) {
                                 kotlinx.coroutines.delay(80)
@@ -1814,12 +1824,32 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val telemetry = memoryManager.getDailyTelemetry().ifBlank { "אין שגיאות טכניות רשומות היום." }
         val convs = memoryManager.getDailyConversations().ifBlank { "אין שיחות מתועדות עדיין היום." }
         sendMessage(
-            "כנס עכשיו ישיבת סוכנים: כל סוכן ימסור את היסטוריית האחריות שלו מהיום — סוכן ג'מיני יציג את כל השיחות שהיו היום עם המשתמש ($convs), וממיר הדיבור, 10 סוכני האפליקציות, סוכן Google Chat, הניווט והמסך המפוצל ידווחו מה עבד ומה נתקע ($telemetry). הצליבו את המידע ('אחד ועוד אחד'), הפיקו לקחים לשיפור ושמרו ב-save_memory למחר."
+            "כנס עכשיו ישיבת סוכנים: כל סוכן ימסור את היסטוריית האחריות שלו מהיום — סוכן ג'מיני יציג את כל השיחות שהיו היום עם המשתמש ($convs), וממיר הדיבור, 10 סוכני האפליקציות, סוכן Google Chat, הניווט והמסך המפוצל ידווחו מה עבד ומה נתקע ($telemetry). הצליבו את המידע ('אחד ועוד אחד'), זהו הרגלים חוזרים של המשתמש והציעו עבורם פרוטוקול אוטומטי במילה אחת, ושמרו ב-save_memory למחר."
         )
     }
 
     val requestedTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     private var departureAlertJob: kotlinx.coroutines.Job? = null
+    suspend fun selfHealClick(goal: String, pkg: String): Boolean {
+        val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance ?: return false
+        val cacheKey = "ui_heal_${pkg}_${goal.hashCode()}"
+        val cachedBtn = memoryManager.getFact(cacheKey)
+        if (!cachedBtn.isNullOrBlank() && !acc.clickNodeByText(cachedBtn, skipEditable = true).has("error")) {
+            return true
+        }
+        val tree = acc.dumpScreenTree().toString().take(3500)
+        val prompt = "Given this Android UI tree, what is the EXACT text or contentDescription of the single clickable button to tap next to achieve '$goal'? Reply with ONLY the exact button text, nothing else.\nUI: $tree"
+        val contents = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt))))
+        val btnText = apiClient.generateContent(prefs.apiKey, "gemini-2.5-flash-lite", "Return only exact button text.", contents, org.json.JSONArray(), true)
+            .getOrNull()?.text?.trim()?.replace(""", "")?.take(40).orEmpty()
+        if (btnText.isNotBlank() && !acc.clickNodeByText(btnText, skipEditable = true).has("error")) {
+            memoryManager.saveFact(cacheKey, btnText)
+            memoryManager.logAgentEvent("SelfHealUI", "Learned '$btnText' for $pkg ($goal)")
+            return true
+        }
+        return false
+    }
+
     fun scheduleDepartureReminder(destName: String, departTimeMillis: Long) {
         val waitMs = departTimeMillis - System.currentTimeMillis()
         if (waitMs !in 10_000L..43_200_000L) return

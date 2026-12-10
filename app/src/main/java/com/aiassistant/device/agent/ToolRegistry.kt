@@ -357,6 +357,9 @@ class ToolRegistry(
             "title" to prop("string", "Short task/note title"),
             "summary" to prop("string", "Concise bullet summary and action items")
         ), listOf("title", "summary")))
+        put(decl("three_agent_debate", "Run a 3-agent expert debate (Strategist, Risk Critic, Pragmatist) for complex decisions.", mapOf(
+            "topic" to prop("string", "The decision, dilemma, or question to debate")
+        ), listOf("topic")))
     }
 
     suspend fun executeTool(name: String, args: JSONObject): ToolExecutionResult {
@@ -489,6 +492,28 @@ class ToolRegistry(
                     val s = args.getString("summary")
                     memoryManager.saveFact("note_${System.currentTimeMillis()}", "$t: $s")
                     ToolExecutionResult(workspaceTool.createGoogleTask(t, s))
+                }
+                "three_agent_debate" -> {
+                    val topic = args.getString("topic")
+                    val out = coroutineScope {
+                        val c1 = async(Dispatchers.IO) {
+                            val arr = JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", "כאסטרטג: מה ההזדמנות והמהלך החכם ביותר עבור: $topic"))))
+                            apiClient.generateContent(prefs.apiKey, prefs.modelName, "תמצת ב-2 משפטים בעברית.", arr, JSONArray(), true).getOrNull()?.text.orEmpty()
+                        }
+                        val c2 = async(Dispatchers.IO) {
+                            val arr = JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", "כמבקר סיכונים: מה הסכנה או הטעות הנפוצה ביותר ב: $topic"))))
+                            apiClient.generateContent(prefs.apiKey, prefs.modelName, "תמצת ב-2 משפטים בעברית.", arr, JSONArray(), true).getOrNull()?.text.orEmpty()
+                        }
+                        val c3 = async(Dispatchers.IO) {
+                            val arr = JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", "כפרגמטיסט: מה הצעד המעשי המיידי והמהיר ביותר ב: $topic"))))
+                            apiClient.generateContent(prefs.apiKey, prefs.modelName, "תמצת ב-2 משפטים בעברית.", arr, JSONArray(), true).getOrNull()?.text.orEmpty()
+                        }
+                        JSONObject()
+                            .put("strategist", c1.await())
+                            .put("risk_critic", c2.await())
+                            .put("pragmatist", c3.await())
+                    }
+                    ToolExecutionResult(out)
                 }
                 else -> ToolExecutionResult(JSONObject().put("error", "Unknown tool: $name"))
             }

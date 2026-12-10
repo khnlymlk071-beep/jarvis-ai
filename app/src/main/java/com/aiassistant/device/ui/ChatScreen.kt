@@ -2,6 +2,8 @@ package com.aiassistant.device.ui
 
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,7 +66,8 @@ fun JarvisHolographicCore(
     isListening: Boolean,
     isRunning: Boolean,
     handsFree: Boolean,
-    onCoreClick: () -> Unit
+    onCoreClick: () -> Unit,
+    onPredictiveClick: (String) -> Unit = {}
 ) {
     val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "jarvis_hud")
     val rotOuter by inf.animateFloat(
@@ -254,6 +257,24 @@ fun JarvisHolographicCore(
                 color = cyan,
                 fontWeight = FontWeight.Bold
             )
+            val hourNow = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            val (predLabel, predCmd) = when (hourNow) {
+                in 6..10 -> "⚡ חזוי: פרוטוקול יציאה" to "פרוטוקול יציאה"
+                in 11..17 -> "⚡ חזוי: התראות דחופות" to "סרוק התראות דחופות"
+                else -> "⚡ חזוי: דוח מערכת" to "דוח נזקים"
+            }
+            androidx.compose.material3.Surface(
+                color = cyan.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.clickable { onPredictiveClick(predCmd) }
+            ) {
+                Text(
+                    text = predLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cyan,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
             androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
                 val bars = 18
                 val step = size.width / bars
@@ -370,18 +391,6 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
             },
             actions = {
                 FilterChip(
-                    selected = false,
-                    onClick = { viewModel.triggerAgentCouncilNow() },
-                    label = { Text("ישיבה") },
-                    modifier = Modifier.padding(end = 4.dp)
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = { viewModel.triggerMorningBriefing() },
-                    label = { Text("תדרוך") },
-                    modifier = Modifier.padding(end = 4.dp)
-                )
-                FilterChip(
                     selected = handsFree,
                     onClick = { viewModel.toggleHandsFreeMode() },
                     label = { Text(if (handsFree) "שיחה רציפה פעילה" else "שיחה רציפה") },
@@ -400,6 +409,7 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -417,6 +427,16 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
                 selected = chatMode == 2 || handsFree,
                 onClick = { viewModel.setChatMode(if (chatMode == 2) 0 else 2) },
                 label = { Text("מעבדה (רציף)") }
+            )
+            FilterChip(
+                selected = false,
+                onClick = { viewModel.triggerAgentCouncilNow() },
+                label = { Text("ישיבת סוכנים") }
+            )
+            FilterChip(
+                selected = false,
+                onClick = { viewModel.triggerMorningBriefing() },
+                label = { Text("תדרוך") }
             )
         }
         if (!liveStatus.isNullOrBlank()) {
@@ -441,7 +461,8 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
             handsFree = handsFree,
             onCoreClick = {
                 if (isListening) viewModel.stopGeneration() else viewModel.startVoiceInputOnce()
-            }
+            },
+            onPredictiveClick = { cmd -> viewModel.sendMessage(cmd) }
         )
 
         if (isRunning) {
