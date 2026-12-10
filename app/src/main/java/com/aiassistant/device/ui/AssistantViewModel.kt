@@ -1342,7 +1342,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             break
                         }
                         if (lTry == 4 || lTry == 8 || lTry == 12) {
-                            acc.performScrollForward()
+                            acc.scrollForwardInPackage(acc.getActivePackage())
                         }
                         kotlinx.coroutines.delay(250)
                     }
