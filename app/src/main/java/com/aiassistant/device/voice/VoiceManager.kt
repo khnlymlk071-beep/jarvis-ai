@@ -309,15 +309,12 @@ class VoiceManager(context: Context) {
 
     private fun speakWithAndroidTts(text: String, onDone: (() -> Unit)?) {
         routeToExternalSpeaker()
-        tts?.setAudioAttributes(
-            android.media.AudioAttributes.Builder()
-                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-        )
         tts?.setPitch(prefs.voicePitch)
         if (ttsReady) {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_utterance")
+            val params = android.os.Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
+            }
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "jarvis_utterance")
         } else {
             onDone?.invoke()
         }
