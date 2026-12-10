@@ -94,7 +94,9 @@ import java.util.concurrent.TimeUnit
 data class BusDirectionOption(
     val routeId: Long,
     val directionLabel: String,
-    val agency: String
+    val agency: String,
+    val lineRef: String = "",
+    val routeDate: String = ""
 )
 
 data class RouteOutput(
@@ -358,7 +360,7 @@ fun MapsTransitScreen(
                         OutlinedTextField(
                             value = busLineText,
                             onValueChange = { busLineText = it },
-                            label = { Text("מספר קו (למשל 139)") },
+                            label = { Text("קו ויעד אופציונלי (למשל 139 בני ברק)") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -891,13 +893,19 @@ private suspend fun calculateSmartRoute(
     return@coroutineScope RouteOutput("לא ניתן לחשב מסלול כרגע (בדוק חיבור אינטרנט).", start, end, listOf(start, end))
 }
 
-private fun fetchBusLineDirections(line: String): List<BusDirectionOption> {
-    val cleanLine = line.trim()
-    val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -4) }
+private fun fetchBusLineDirections(lineInput: String): List<BusDirectionOption> {
+    val tokens = lineInput.trim().split(Regex("\s+")).filter { it.isNotBlank() }
+    val cleanLine = tokens.firstOrNull().orEmpty()
+    if (cleanLine.isBlank()) return emptyList()
+    val filterWords = tokens.drop(1)
+    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -5) }
     val fromDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    val encLine = URLEncoder.encode(cleanLine, "UTF-8")
     val urls = listOf(
-        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=${URLEncoder.encode(cleanLine, "UTF-8")}&date_from=$fromDate&order_by=date%20desc&limit=80",
-        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=${URLEncoder.encode(cleanLine, "UTF-8")}&order_by=id%20desc&limit=80"
+        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=$encLine&date_from=$today&date_to=$today&order_by=id%20desc&limit=100",
+        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=$encLine&date_from=$fromDate&order_by=date%20desc&limit=100",
+        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=$encLine&order_by=id%20desc&limit=100"
     )
     for (url in urls) {
         try {
@@ -911,14 +919,26 @@ private fun fetchBusLineDirections(line: String): List<BusDirectionOption> {
                 val longName = o.optString("route_long_name", "").trim()
                 val dir = o.optString("route_direction", "").trim()
                 val agency = o.optString("agency_name", "").trim()
+                val lineRef = o.optString("line_ref", "").trim()
+                val routeDate = o.optString("date", "").trim().take(10)
                 if (rid > 0 && longName.isNotBlank()) {
                     val key = "$longName|$dir|$agency"
                     if (!seen.containsKey(key)) {
-                        seen[key] = BusDirectionOption(rid, longName.replace("<->", "←"), agency)
+                        seen[key] = BusDirectionOption(rid, longName.replace("<->", "←"), agency, lineRef, routeDate)
                     }
                 }
             }
-            if (seen.isNotEmpty()) return seen.values.take(8)
+            if (seen.isNotEmpty()) {
+                val all = seen.values.toList()
+                val sorted = if (filterWords.isNotEmpty()) {
+                    all.sortedByDescending { opt ->
+                        filterWords.count { kw ->
+                            opt.directionLabel.contains(kw, ignoreCase = true) || opt.agency.contains(kw, ignoreCase = true)
+                        }
+                    }
+                } else all
+                return sorted.take(10)
+            }
         } catch (_: Throwable) {}
     }
     return emptyList()
@@ -934,6 +954,18 @@ private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Doub
     return (2 * r * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))).toInt()
 }
 
+private fun parseIsoTimeMinutes(iso: String): Int? {
+    val m = Regex("T(\d{2}):(\d{2})").find(iso) ?: return null
+    val hh = m.groupValues[1].toIntOrNull() ?: return null
+    val mm = m.groupValues[2].toIntOrNull() ?: return null
+    return hh * 60 + mm
+}
+
+private fun formatMinutesAsHhMm(totalMins: Int): String {
+    val norm = ((totalMins % 1440) + 1440) % 1440
+    return String.format(Locale.US, "%02d:%02d", norm / 60, norm % 60)
+}
+
 private fun fetchNearestStopAndNext3Buses(
     lat: Double,
     lon: Double,
@@ -941,11 +973,11 @@ private fun fetchNearestStopAndNext3Buses(
     option: BusDirectionOption
 ): Pair<String, Pair<Double, Double>?> {
     return try {
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        // 1. Find a ride for this gtfs_route_id today to get all stops along this exact direction
+        val cleanLine = line.trim().split(Regex("\s+")).firstOrNull().orEmpty().ifBlank { line.trim() }
+        // 1. Fetch rides for this routeId (ordered by start_time asc so we get the full day's timetable)
         val ridesUrls = listOf(
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=3",
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=id%20desc&limit=3"
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20asc&limit=120",
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=120"
         )
         var ridesArr = JSONArray()
         for (ru in ridesUrls) {
@@ -962,11 +994,14 @@ private fun fetchNearestStopAndNext3Buses(
         var bestStopId = -1L
         var bestStopDist = Int.MAX_VALUE
         var bestStopCoord: Pair<Double, Double>? = null
+        var bestStopOffsetMins = 0
 
         if (ridesArr.length() > 0) {
-            val sampleRideId = ridesArr.getJSONObject(0).optLong("id", -1L)
+            val sampleRide = ridesArr.getJSONObject(0)
+            val sampleRideId = sampleRide.optLong("id", -1L)
+            val sampleStartMins = parseIsoTimeMinutes(sampleRide.optString("start_time", "")) ?: 0
             if (sampleRideId > 0) {
-                val rsUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_ride_id=$sampleRideId&limit=120"
+                val rsUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_ride_id=$sampleRideId&limit=150"
                 val rsBody = try {
                     busHttpClient.newCall(Request.Builder().url(rsUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
                 } catch (_: Throwable) { "" }
@@ -983,6 +1018,12 @@ private fun fetchNearestStopAndNext3Buses(
                             bestStopCode = st.optString("gtfs_stop__code", "")
                             bestStopName = st.optString("gtfs_stop__name", "תחנה")
                             bestStopCoord = sLat to sLon
+                            val stArrMins = parseIsoTimeMinutes(st.optString("arrival_time", ""))
+                            if (stArrMins != null && sampleStartMins > 0) {
+                                var diff = stArrMins - sampleStartMins
+                                if (diff < 0) diff += 1440
+                                if (diff in 0..240) bestStopOffsetMins = diff
+                            }
                         }
                     }
                 }
@@ -990,45 +1031,58 @@ private fun fetchNearestStopAndNext3Buses(
         }
 
         if (bestStopId <= 0) {
-            return "לא נמצאה תחנה קרובה לקו $line בכיוון ${option.directionLabel}." to null
+            return "לא נמצאה תחנה קרובה לקו $cleanLine (${option.agency}) בכיוון ${option.directionLabel}." to null
         }
 
-        // 2. Get next 3 planned/actual arrivals at that exact stop for this route
-        val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date())
-        val endDayIso = "${today}T23:59:59"
-        val startDayIso = "${today}T00:00:00"
-        val arrUrls = listOf(
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_stop_id=$bestStopId&gtfs_route_id=${option.routeId}&arrival_time_from=$nowIso&arrival_time_to=$endDayIso&order_by=arrival_time%20asc&limit=15",
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_stop_id=$bestStopId&gtfs_route_id=${option.routeId}&arrival_time_from=$startDayIso&arrival_time_to=$endDayIso&order_by=arrival_time%20asc&limit=15"
-        )
-        val nextTimes = mutableListOf<String>()
-        for (arrUrl in arrUrls) {
-            val arrBody = try {
-                busHttpClient.newCall(Request.Builder().url(arrUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-            } catch (_: Throwable) { "" }
-            if (!arrBody.trim().startsWith("[")) continue
-            val arrList = JSONArray(arrBody)
-            for (i in 0 until arrList.length()) {
-                val tRaw = arrList.getJSONObject(i).optString("arrival_time", "")
-                val hhmm = Regex("T(\\d{2}:\\d{2})").find(tRaw)?.groupValues?.get(1)
-                if (hhmm != null && hhmm !in nextTimes) {
-                    nextTimes.add(hhmm)
-                    if (nextTimes.size >= 3) break
+        // 2. Compute upcoming rides at bestStopId from current local time
+        val nowCal = Calendar.getInstance()
+        val nowMins = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        data class CandidateRide(val rideId: Long, val estStopMins: Int)
+        val candidates = mutableListOf<CandidateRide>()
+        for (i in 0 until ridesArr.length()) {
+            val rObj = ridesArr.getJSONObject(i)
+            val rId = rObj.optLong("id", -1L)
+            val sMins = parseIsoTimeMinutes(rObj.optString("start_time", "")) ?: continue
+            val estMins = sMins + bestStopOffsetMins
+            if (estMins >= nowMins - 1) {
+                candidates.add(CandidateRide(rId, estMins))
+            }
+        }
+        val upcoming = candidates.sortedBy { it.estStopMins }.distinctBy { it.estStopMins }.take(3)
+        val nextTimes = mutableListOf<Pair<String, Int>>()
+        for (cand in upcoming) {
+            var exactMins = cand.estStopMins
+            if (cand.rideId > 0) {
+                val exactUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_ride_id=${cand.rideId}&gtfs_stop_id=$bestStopId&limit=1"
+                val exactBody = try {
+                    busHttpClient.newCall(Request.Builder().url(exactUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+                } catch (_: Throwable) { "" }
+                if (exactBody.trim().startsWith("[")) {
+                    val arr = JSONArray(exactBody)
+                    if (arr.length() > 0) {
+                        val m = parseIsoTimeMinutes(arr.getJSONObject(0).optString("arrival_time", ""))
+                        if (m != null) exactMins = m
+                    }
                 }
             }
-            if (nextTimes.isNotEmpty()) break
+            val waitMins = kotlin.math.max(0, exactMins - nowMins)
+            nextTimes.add(formatMinutesAsHhMm(exactMins) to waitMins)
         }
 
+        val agencyLabel = if (option.agency.isNotBlank()) option.agency else "חברה לא מזוהה"
         val text = buildString {
-            appendLine("קו $line — ${option.directionLabel}")
-            appendLine("תחנה קרובה: $bestStopName (מס' תחנה: $bestStopCode)")
-            appendLine("מרחק ממך: ${bestStopDist} מ'")
+            appendLine("קו $cleanLine • מפעיל: $agencyLabel")
+            appendLine(option.directionLabel)
+            appendLine("תחנה קרובה אליך: $bestStopName (מס' $bestStopCode, במרחק ${bestStopDist} מ')")
             appendLine()
             if (nextTimes.isNotEmpty()) {
-                appendLine("3 אוטובוסים הבאים בתחנה:")
-                nextTimes.forEachIndexed { idx, tm -> appendLine("${idx + 1}. שעה $tm") }
+                appendLine("3 האוטובוסים הבאים בתחנה:")
+                nextTimes.forEachIndexed { idx, (hhmm, waitM) ->
+                    val etaText = if (waitM == 0) "מגיע עכשיו" else "בעוד $waitM דק'"
+                    appendLine("${idx + 1}. שעה $hhmm ($etaText)")
+                }
             } else {
-                appendLine("לא נותרו נסיעות מתוכננות היום לתחנה זו.")
+                appendLine("לא נותרו נסיעות מתוכננות להיום בתחנה זו.")
             }
         }.trim()
         text to bestStopCoord

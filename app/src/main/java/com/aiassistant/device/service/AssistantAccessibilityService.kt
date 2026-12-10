@@ -194,6 +194,103 @@ class AssistantAccessibilityService : AccessibilityService() {
         return rect.centerY() > win.top + win.height() * 0.42f
     }
 
+    fun clickFirstYouTubeVideoMenu(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val wb = Rect()
+        root.getBoundsInScreen(wb)
+        val minY = wb.top + (wb.height() * 0.22f).toInt()
+        val maxY = wb.top + (wb.height() * 0.85f).toInt()
+
+        fun subtreeHasAd(node: AccessibilityNodeInfo): Boolean {
+            val txt = node.text?.toString().orEmpty()
+            val desc = node.contentDescription?.toString().orEmpty()
+            if (txt.contains("ממומן") || desc.contains("ממומן") ||
+                txt.contains("Sponsored", ignoreCase = true) || desc.contains("Sponsored", ignoreCase = true)) {
+                return true
+            }
+            for (i in 0 until node.childCount) {
+                val c = node.getChild(i) ?: continue
+                if (subtreeHasAd(c)) return true
+            }
+            return false
+        }
+
+        val candidates = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+        fun scan(n: AccessibilityNodeInfo) {
+            if (n.isVisibleToUser && n.isClickable) {
+                val desc = n.contentDescription?.toString().orEmpty()
+                if (desc.contains("תפריט פעולות") || desc.contains("אפשרויות נוספות") ||
+                    desc.contains("Action menu", ignoreCase = true) || desc.contains("More options", ignoreCase = true)) {
+                    val r = Rect()
+                    n.getBoundsInScreen(r)
+                    if (r.centerY() in minY..maxY) {
+                        var isAd = false
+                        var p = n.parent
+                        var steps = 0
+                        while (p != null && steps < 4) {
+                            if (subtreeHasAd(p)) { isAd = true; break }
+                            p = p.parent
+                            steps++
+                        }
+                        if (!isAd) candidates.add(r.centerY() to n)
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { scan(it) }
+            }
+        }
+        scan(root)
+        val best = candidates.minByOrNull { it.first }?.second
+        if (best != null) {
+            clickOrTapNode(best)
+            return true
+        }
+        return false
+    }
+
+    fun clickGoogleChatBottomTab(isSpaces: Boolean): Boolean {
+        val labels = if (isSpaces) {
+            listOf("מרחבים", "Spaces", "צ'אטים קבוצתיים", "קבוצות", "Groups")
+        } else {
+            listOf("צ'אטים אישיים", "צ'אטים", "הודעות ישירות", "Direct messages", "Chats", "Chat")
+        }
+        for (lbl in labels) {
+            if (!clickNodeByText(lbl, skipEditable = true).has("error")) return true
+        }
+        val root = rootInActiveWindow ?: return false
+        val wb = Rect()
+        root.getBoundsInScreen(wb)
+        val minY = wb.top + (wb.height() * 0.83f).toInt()
+        val minX = wb.left + (wb.width() * 0.28f).toInt()
+        val maxX = wb.left + (wb.width() * 0.90f).toInt()
+        val navNodes = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+        fun collectBottomNav(n: AccessibilityNodeInfo) {
+            if (n.isVisibleToUser && n.isClickable) {
+                val r = Rect()
+                n.getBoundsInScreen(r)
+                if (r.centerY() >= minY && r.centerX() in minX..maxX && r.width() < wb.width() * 0.25f) {
+                    navNodes.add(r.centerX() to n)
+                }
+            }
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { collectBottomNav(it) }
+            }
+        }
+        collectBottomNav(root)
+        // In RTL Hebrew Google Chat bottom pill: rightmost=Home(0), 2nd from right=Personal Chats(1), 3rd from right=Spaces(2)
+        val sortedRtl = navNodes.sortedByDescending { it.first }
+        val targetIdx = if (isSpaces) 2 else 1
+        if (sortedRtl.size > targetIdx) {
+            clickOrTapNode(sortedRtl[targetIdx].second)
+            return true
+        }
+        val tapX = wb.left + wb.width() * (if (isSpaces) 0.53f else 0.66f)
+        val tapY = wb.top + wb.height() * 0.90f
+        tapAt(tapX, tapY)
+        return true
+    }
+
     fun clickBottomSendButton(): Boolean {
         val root = getPackageRootOrActive("dynamite") ?: return false
         val win = Rect()

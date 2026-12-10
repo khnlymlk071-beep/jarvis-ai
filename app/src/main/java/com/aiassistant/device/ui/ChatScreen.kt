@@ -67,7 +67,8 @@ fun JarvisHolographicCore(
     isRunning: Boolean,
     handsFree: Boolean,
     onCoreClick: () -> Unit,
-    onPredictiveClick: (String) -> Unit = {}
+    onPredictiveClick: (String) -> Unit = {},
+    humorPct: Int = 75
 ) {
     val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "jarvis_hud")
     val rotOuter by inf.animateFloat(
@@ -263,17 +264,31 @@ fun JarvisHolographicCore(
                 in 11..17 -> "⚡ חזוי: התראות דחופות" to "סרוק התראות דחופות"
                 else -> "⚡ חזוי: דוח מערכת" to "דוח נזקים"
             }
-            androidx.compose.material3.Surface(
-                color = cyan.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.clickable { onPredictiveClick(predCmd) }
-            ) {
-                Text(
-                    text = predLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cyan,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                androidx.compose.material3.Surface(
+                    color = cyan.copy(alpha = 0.10f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable { onPredictiveClick("בדיקת מערכת") }
+                ) {
+                    Text(
+                        text = "🛡️ סריקה • HMR $humorPct%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cyan,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+                androidx.compose.material3.Surface(
+                    color = cyan.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable { onPredictiveClick(predCmd) }
+                ) {
+                    Text(
+                        text = predLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cyan,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
             androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
                 val bars = 18
@@ -389,21 +404,7 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
                     }
                 }
             },
-            actions = {
-                FilterChip(
-                    selected = handsFree,
-                    onClick = { viewModel.toggleHandsFreeMode() },
-                    label = { Text(if (handsFree) "שיחה רציפה פעילה" else "שיחה רציפה") },
-                    leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
-                    modifier = Modifier.padding(end = 4.dp)
-                )
-                IconButton(onClick = { showHistoryDialog = true }) {
-                    Icon(Icons.Default.History, contentDescription = "שיחות אחרונות")
-                }
-                IconButton(onClick = { viewModel.startNewChat() }) {
-                    Icon(Icons.Default.AddComment, contentDescription = "שיחה חדשה")
-                }
-            }
+            actions = {}
         )
 
         Row(
@@ -427,11 +428,6 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
                 selected = chatMode == 2 || handsFree,
                 onClick = { viewModel.setChatMode(if (chatMode == 2) 0 else 2) },
                 label = { Text("מעבדה (רציף)") }
-            )
-            FilterChip(
-                selected = false,
-                onClick = { viewModel.triggerAgentCouncilNow() },
-                label = { Text("ישיבת סוכנים") }
             )
             FilterChip(
                 selected = false,
@@ -462,7 +458,8 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
             onCoreClick = {
                 if (isListening) viewModel.stopGeneration() else viewModel.startVoiceInputOnce()
             },
-            onPredictiveClick = { cmd -> viewModel.sendMessage(cmd) }
+            onPredictiveClick = { cmd -> viewModel.sendMessage(cmd) },
+            humorPct = viewModel.prefs.humorLevel
         )
 
         if (isRunning) {

@@ -6,6 +6,19 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class AppLauncherTool(private val context: Context) {
+    @Volatile
+    private var cachedLaunchables: List<Pair<String, String>>? = null
+
+    private fun getLaunchables(): List<Pair<String, String>> {
+        cachedLaunchables?.let { return it }
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
+        val list = pm.queryIntentActivities(intent, 0).map {
+            it.loadLabel(pm).toString() to it.activityInfo.packageName
+        }
+        cachedLaunchables = list
+        return list
+    }
 
     fun listApps(query: String): JSONObject {
         val pm = context.packageManager

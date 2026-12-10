@@ -121,16 +121,7 @@ class VoiceManager(context: Context) {
             wrappedDone()
             return
         }
-        try {
-            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            if (am.mode != android.media.AudioManager.MODE_NORMAL) {
-                am.mode = android.media.AudioManager.MODE_NORMAL
-            }
-            @Suppress("DEPRECATION")
-            if (!am.isBluetoothA2dpOn && !am.isWiredHeadsetOn) {
-                am.isSpeakerphoneOn = true
-            }
-        } catch (_: Throwable) {}
+        routeToExternalSpeaker()
 
         val elevenKey = prefs.elevenLabsApiKey
         val voiceId = prefs.elevenLabsVoiceId
@@ -317,6 +308,13 @@ class VoiceManager(context: Context) {
     }
 
     private fun speakWithAndroidTts(text: String, onDone: (() -> Unit)?) {
+        routeToExternalSpeaker()
+        tts?.setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+        )
         tts?.setPitch(prefs.voicePitch)
         if (ttsReady) {
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_utterance")
@@ -349,9 +347,39 @@ class VoiceManager(context: Context) {
         }
     }
 
+    fun routeToExternalSpeaker(forceSpeaker: Boolean = false) {
+        try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            if (forceSpeaker || am.mode != android.media.AudioManager.MODE_NORMAL) {
+                am.mode = android.media.AudioManager.MODE_NORMAL
+            }
+            @Suppress("DEPRECATION")
+            val hasExternal = am.isBluetoothA2dpOn || am.isWiredHeadsetOn
+            if (forceSpeaker || !hasExternal) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    val speaker = am.availableCommunicationDevices.firstOrNull {
+                        it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    }
+                    if (speaker != null) {
+                        am.setCommunicationDevice(speaker)
+                    }
+                }
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = true
+            }
+        } catch (_: Throwable) {}
+    }
+
     private fun playMp3File(file: File, onDone: () -> Unit) {
+        routeToExternalSpeaker()
         mediaPlayer?.release()
         mediaPlayer = MediaPlayer().apply {
+            setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
             setDataSource(file.absolutePath)
             setOnCompletionListener {
                 onDone()

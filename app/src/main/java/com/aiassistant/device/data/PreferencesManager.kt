@@ -103,6 +103,14 @@ class PreferencesManager(context: Context) {
         get() = prefs.getString("gemini_live_model", "gemini-3.8-live") ?: "gemini-3.8-live"
         set(value) = prefs.edit().putString("gemini_live_model", value.trim()).apply()
 
+    var humorLevel: Int
+        get() = prefs.getInt("jarvis_humor_level", 75)
+        set(value) = prefs.edit().putInt("jarvis_humor_level", value.coerceIn(0, 100)).apply()
+
+    var honestyLevel: Int
+        get() = prefs.getInt("jarvis_honesty_level", 90)
+        set(value) = prefs.edit().putInt("jarvis_honesty_level", value.coerceIn(0, 100)).apply()
+
     var liveVoiceName: String
         get() = prefs.getString("gemini_live_voice", "Enceladus") ?: "Enceladus"
         set(value) = prefs.edit().putString("gemini_live_voice", value.trim()).apply()

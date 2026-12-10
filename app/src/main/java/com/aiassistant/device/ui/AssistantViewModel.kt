@@ -396,8 +396,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 280L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 220L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 180L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 150L)
             }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -583,7 +583,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val specialistHint = detectSpecialistAppContext(trimmed)
         val isTaskMode = (_chatMode.value == 1) || isMultiStepTaskRequest(trimmed)
         val chosenModel = if (isTaskMode) prefs.seniorAdvisorModel else prefs.modelName
-        val effectivePrompt = if (specialistHint != null) "$specialistHint\n${prefs.systemPrompt}" else prefs.systemPrompt
+        val tarsTone = "הגדרות אישיות בזמן אמת (TARS/JARVIS): רמת הומור ושנינות = ${prefs.humorLevel}%, רמת ישירות וכנות = ${prefs.honestyLevel}%. התאם את הטון שלך בדיוק לאחוזים אלה."
+        val effectivePrompt = if (specialistHint != null) "$specialistHint\n$tarsTone\n${prefs.systemPrompt}" else "$tarsTone\n${prefs.systemPrompt}"
         val chosenMaxSteps = if (isTaskMode) 25 else 6
         if (isTaskMode) {
             _messages.value = _messages.value + ChatMessage(
@@ -778,6 +779,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val cleanMsgInput = qNoReturn.removePrefix(prefs.assistantName.lowercase()).removePrefix("ג'ארוויס").removePrefix("גרוויס").trim()
         val isTikTokSend = cleanMsgInput.contains("בטיקטוק") || cleanMsgInput.contains("טיקטוק") || cleanMsgInput.contains("tiktok")
         val normalizedSendInput = cleanMsgInput
+            .replace("בגוגל צ'אט ", " ")
+            .replace(" בגוגל צ'אט", " ")
+            .replace("בגוגל צאט ", " ")
+            .replace(" בגוגל צאט", " ")
+            .replace("בצ'אט ", " ")
+            .replace(" בצ'אט", " ")
+            .replace("בצאט ", " ")
+            .replace(" בצאט", " ")
             .replace("בטיקטוק ", " ")
             .replace(" בטיקטוק", " ")
             .replace("טיקטוק ", " ")
@@ -823,28 +832,110 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 return "פותח שיחה עם $contactOnly בחלונית, אדוני."
             }
         }
-        if ((cleanSendHead.startsWith("לשלוח הודעה ל") || cleanSendHead.startsWith("שלח הודעה ל") || cleanSendHead.startsWith("תשלח הודעה ל") || cleanSendHead.startsWith("לשלוח ל") || cleanSendHead.startsWith("שלח ל") || cleanSendHead.startsWith("תשלח ל")) && !cleanSendHead.contains("sms") && !cleanSendHead.contains("סמס") && !cleanSendHead.contains("מייל")) {
-            val rest = cleanSendHead
-                .removePrefix("לשלוח הודעה ל")
-                .removePrefix("תשלח הודעה ל")
-                .removePrefix("שלח הודעה ל")
-                .removePrefix("לשלוח ל")
-                .removePrefix("תשלח ל")
-                .removePrefix("שלח ל")
-                .trim()
+        val replyGroupPrefixes = listOf(
+            "תענה בקבוצה ", "ענה בקבוצה ", "לענות בקבוצה ",
+            "תענה לקבוצה ", "ענה לקבוצה ", "תגיב בקבוצה ", "הגב בקבוצה ",
+            "תענה במרחב ", "ענה במרחב ", "תענה במרחבים ", "ענה במרחבים "
+        )
+        val writeGroupPrefixes = listOf(
+            "תכתוב בקבוצה ", "לכתוב בקבוצה ", "כתוב בקבוצה ",
+            "תשלח בקבוצה ", "לשלוח בקבוצה ", "שלח בקבוצה ",
+            "תכתוב לקבוצה ", "כתוב לקבוצה ", "תשלח לקבוצה ", "שלח לקבוצה ",
+            "תכתוב במרחב ", "כתוב במרחב ", "תשלח במרחב ", "שלח במרחב ",
+            "תכתוב במרחבים ", "כתוב במרחבים ", "תשלח במרחבים ", "שלח במרחבים "
+        )
+        val sendPrefixes = listOf(
+            "לשלוח הודעה ל", "תשלח הודעה ל", "שלח הודעה ל",
+            "לכתוב הודעה ל", "תכתוב הודעה ל", "כתוב הודעה ל",
+            "לשאול את ", "תשאל את ", "שאל את ",
+            "לשאול ל", "תשאל ל", "שאל ל",
+            "להגיד ל", "תגיד ל", "אמור ל",
+            "למסור ל", "תמסור ל", "מסור ל",
+            "לעדכן את ", "תעדכן את ",
+            "להודיע ל", "תודיע ל",
+            "לענות ל", "תענה ל", "ענה ל",
+            "להשיב ל", "תשיב ל", "השב ל",
+            "לכתוב ל", "תכתוב ל", "כתוב ל",
+            "לשלוח ל", "תשלח ל", "שלח ל"
+        )
+        val matchedReplyGroup = replyGroupPrefixes.firstOrNull { cleanSendHead.startsWith(it) }
+        val matchedWriteGroup = writeGroupPrefixes.firstOrNull { cleanSendHead.startsWith(it) }
+        val matchedSendPrefix = sendPrefixes.firstOrNull { cleanSendHead.startsWith(it) }
+
+        val isGroupChatSend = matchedReplyGroup != null || matchedWriteGroup != null
+        var computedTarget: String? = null
+        var computedBody = ""
+        var computedTwoWords = ""
+        var computedFirstWord = ""
+
+        if (matchedReplyGroup != null) {
+            val replyBody = cleanSendHead.removePrefix(matchedReplyGroup).trim()
+            if (replyBody.isNotBlank()) {
+                val recentChatNotif = try {
+                    val arr = com.aiassistant.device.service.AssistantNotificationListenerService.getRecentNotifications(20).optJSONArray("notifications")
+                    var foundTitle: String? = null
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val pkg = obj.optString("package", obj.optString("app", ""))
+                            if (pkg.contains("dynamite", ignoreCase = true) || pkg.contains("chat", ignoreCase = true)) {
+                                val t = obj.optString("title", "").trim()
+                                if (t.isNotBlank()) {
+                                    // Group notifications in Google Chat often have "Group: Sender" or "Group"
+                                    foundTitle = t.substringBefore(":").trim().ifBlank { t }
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    foundTitle
+                } catch (_: Throwable) { null }
+                computedTarget = recentChatNotif ?: memoryManager.getFact("last_chat_group") ?: ""
+                computedBody = replyBody
+            }
+        } else if (matchedWriteGroup != null) {
+            val rest = cleanSendHead.removePrefix(matchedWriteGroup).removePrefix("של ").trim()
             val words = rest.split(rxWhitespace).filter { it.isNotBlank() }
             if (words.size >= 2) {
-                val twoWords = if (words.size >= 3) "${words[0]} ${words[1]}" else ""
+                val nonNameStarters = setOf("מה", "מתי", "איפה", "למה", "איך", "אם", "האם", "כמה", "מי", "איזה", "באיזה", "אפשר", "צריך")
+                computedTwoWords = if (words.size >= 3 && words[1] !in nonNameStarters && !words[1].startsWith("ש")) "${words[0]} ${words[1]}" else ""
+                computedFirstWord = words[0]
+                val memGroup = if (computedTwoWords.isNotBlank()) memoryManager.getFact("chat_group_$computedTwoWords") else null
+                computedTarget = memGroup ?: computedTwoWords.ifBlank { words[0] }
+                computedBody = if (computedTwoWords.isNotBlank() && computedTarget == computedTwoWords) words.drop(2).joinToString(" ") else words.drop(1).joinToString(" ")
+            }
+        } else if (matchedSendPrefix != null && !cleanSendHead.contains("sms") && !cleanSendHead.contains("סמס") && !cleanSendHead.contains("מייל")) {
+            val rest = cleanSendHead.removePrefix(matchedSendPrefix).removePrefix("את ").trim()
+            val words = rest.split(rxWhitespace).filter { it.isNotBlank() }
+            if (words.size >= 2) {
+                val nonNameStarters = setOf("מה", "מתי", "איפה", "למה", "איך", "אם", "האם", "כמה", "מי", "איזה", "באיזה", "אפשר", "צריך")
+                val twoWords = if (words.size >= 3 && words[1] !in nonNameStarters && !words[1].startsWith("ש")) "${words[0]} ${words[1]}" else ""
+                computedTwoWords = twoWords
+                computedFirstWord = words[0]
                 val knownFromContacts2 = if (twoWords.isNotBlank()) {
                     try {
                         val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(twoWords).optJSONArray("matches")
                         arr?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
                     } catch (_: Throwable) { null }
                 } else null
+                val knownFromMemory2 = if (twoWords.isNotBlank()) memoryManager.getFact("chat_contact_$twoWords")?.takeIf { it.isNotBlank() } else null
                 val knownFromContacts1 = try {
                     val arr = com.aiassistant.device.tools.ContactsTool(getApplication()).searchContacts(words[0]).optJSONArray("matches")
                     arr?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
                 } catch (_: Throwable) { null }
+                val knownFromNotifs2 = if (twoWords.isNotBlank()) {
+                    try {
+                        val arr = com.aiassistant.device.service.AssistantNotificationListenerService.getRecentNotifications(20).optJSONArray("notifications")
+                        var found: String? = null
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val t = arr.optJSONObject(i)?.optString("title").orEmpty()
+                                if (t.contains(twoWords, ignoreCase = true)) { found = t; break }
+                            }
+                        }
+                        found
+                    } catch (_: Throwable) { null }
+                } else null
                 val knownFromNotifs1 = try {
                     val arr = com.aiassistant.device.service.AssistantNotificationListenerService.getRecentNotifications(20).optJSONArray("notifications")
                     var found: String? = null
@@ -856,179 +947,306 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     found
                 } catch (_: Throwable) { null }
-                val useTwoWords = knownFromContacts2 != null
-                val targetName = when {
-                    useTwoWords -> knownFromContacts2!!
+                val useTwoWords = knownFromContacts2 != null || knownFromNotifs2 != null || knownFromMemory2 != null
+                computedTarget = when {
+                    knownFromContacts2 != null -> knownFromContacts2
+                    knownFromMemory2 != null -> knownFromMemory2
+                    knownFromNotifs2 != null -> knownFromNotifs2
                     knownFromContacts1 != null -> knownFromContacts1
                     knownFromNotifs1 != null -> knownFromNotifs1
+                    twoWords.isNotBlank() -> twoWords
                     else -> words[0]
                 }
-                val msgBody = if (useTwoWords) words.drop(2).joinToString(" ") else words.drop(1).joinToString(" ")
-                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    // Tier 1: 100% Silent HTTP Webhook (no UI switch at all)
-                    val webhookUrl = prefs.findWebhookForContact(targetName) ?: if (words.size >= 3) prefs.findWebhookForContact(words[0]) else null
-                    val webhookBody = if (prefs.findWebhookForContact(targetName) != null) msgBody else if (words.size >= 3) words.drop(1).joinToString(" ") else msgBody
-                    if (webhookUrl != null) {
-                        try {
-                            val client = fastHttpClient
-                            val json = org.json.JSONObject().put("text", webhookBody).toString()
-                            val req = okhttp3.Request.Builder()
-                                .url(webhookUrl)
-                                .post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                                .build()
-                            client.newCall(req).execute().use { resp ->
-                                if (resp.isSuccessful) return@launch
-                            }
-                        } catch (_: Throwable) {}
-                    }
+                computedBody = if ((twoWords.isNotBlank() && computedTarget == twoWords) || useTwoWords) words.drop(2).joinToString(" ") else words.drop(1).joinToString(" ")
+            }
+        }
 
-                    // Tier 2: 100% Silent Notification RemoteInput reply (no UI switch at all)
+        if (computedTarget != null && computedBody.isNotBlank()) {
+            val targetName = computedTarget
+            val msgBody = computedBody
+            val firstWord = computedFirstWord.ifBlank { targetName }
+            val twoWordsHint = computedTwoWords
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                // Tier 1: 100% Silent HTTP Webhook (no UI switch at all)
+                val webhookUrl = if (targetName.isNotBlank()) prefs.findWebhookForContact(targetName) ?: if (firstWord.isNotBlank()) prefs.findWebhookForContact(firstWord) else null else null
+                if (webhookUrl != null) {
+                    try {
+                        val client = fastHttpClient
+                        val json = org.json.JSONObject().put("text", msgBody).toString()
+                        val req = okhttp3.Request.Builder()
+                            .url(webhookUrl)
+                            .post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                            .build()
+                        client.newCall(req).execute().use { resp ->
+                            if (resp.isSuccessful) return@launch
+                        }
+                    } catch (_: Throwable) {}
+                }
+
+                // Tier 2: Fast Notification RemoteInput reply when replying to an active notification
+                if (matchedReplyGroup != null && targetName.isNotBlank()) {
                     val notifRes = com.aiassistant.device.service.AssistantNotificationListenerService.replyToNotification(
                         getApplication(), targetName, msgBody
                     )
                     if (!notifRes.has("error")) return@launch
-                    val altRes = if (words.size >= 3) {
-                        com.aiassistant.device.service.AssistantNotificationListenerService.replyToNotification(
-                            getApplication(), words[0], words.drop(1).joinToString(" ")
-                        )
-                    } else null
-                    if (altRes != null && !altRes.has("error")) return@launch
+                }
 
-                    // Tier 3: Opener + Typer on Google Chat or TikTok + Auto-Return to previous scrolling app
-                    val fgAgeMs = System.currentTimeMillis() - com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundTimestampMs
-                    val autoReturnPkg = if (fgAgeMs in 0..20_000L) com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundPackage else null
-                    val targetAppForSend = if (isTikTokSend) "TikTok" else "Chat"
-                    toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", targetAppForSend))
-                    val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
-                    if (acc != null) {
-                        val expectedPkg = if (isTikTokSend) "com.zhiliaoapp.musically" else "com.google.android.apps.dynamite"
-                        for (waitPkg in 0 until 25) {
-                            if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
-                            kotlinx.coroutines.delay(80)
-                        }
-                        kotlinx.coroutines.delay(300)
-                        if (isTikTokSend) {
-                            kotlinx.coroutines.delay(300)
-                            val inboxLabels = listOf("תיבת דואר", "דואר נכנס", "הודעות", "Inbox", "Messages")
-                            for (lbl in inboxLabels) {
-                                if (!acc.clickNodeByText(lbl).has("error")) {
-                                    kotlinx.coroutines.delay(250)
-                                    break
-                                }
-                            }
-                        }
-                        var clickedName: String? = null
-                        var finalBody = msgBody
-                        for (attempt in 0 until 10) {
-                            kotlinx.coroutines.delay(70)
-                            if (!acc.clickNodeByText(targetName).has("error")) {
-                                clickedName = targetName
-                                finalBody = msgBody
-                                break
-                            }
-                            if (targetName != words[0] && !acc.clickNodeByText(words[0]).has("error")) {
-                                clickedName = words[0]
-                                finalBody = msgBody
+                // Tier 3: Fast Opener + Bottom Tab Switch (Tab 2 Personal Chats / Tab 3 Spaces) + Tap + Type + Send + Freeform Window
+                val fgAgeMs = System.currentTimeMillis() - com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundTimestampMs
+                val autoReturnPkg = if (fgAgeMs in 0..20_000L) com.aiassistant.device.service.AssistantAccessibilityService.lastForegroundPackage else null
+                val targetAppForSend = if (isTikTokSend) "TikTok" else "Chat"
+                toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", targetAppForSend))
+                val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+                if (acc != null) {
+                    val expectedPkg = if (isTikTokSend) "com.zhiliaoapp.musically" else "com.google.android.apps.dynamite"
+                    for (waitPkg in 0 until 25) {
+                        if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
+                        kotlinx.coroutines.delay(45)
+                    }
+                    kotlinx.coroutines.delay(140)
+                    if (isTikTokSend) {
+                        kotlinx.coroutines.delay(200)
+                        val inboxLabels = listOf("תיבת דואר", "דואר נכנס", "הודעות", "Inbox", "Messages")
+                        for (lbl in inboxLabels) {
+                            if (!acc.clickNodeByText(lbl).has("error")) {
+                                kotlinx.coroutines.delay(180)
                                 break
                             }
                         }
-                        if (clickedName == null) {
-                            val searchClicked = !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("הודעה חדשה", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("שיחה חדשה", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("התחלת צ'אט", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("כתיבת הודעה", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("New chat", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("Start a chat", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
-                                !acc.clickNodeByText("Search", skipEditable = false).has("error")
-                            if (searchClicked) {
-                                kotlinx.coroutines.delay(180)
-                                acc.typeIntoFocusedOrEditable(targetName, submitSearch = true)
-                                kotlinx.coroutines.delay(200)
-                                for (attempt in 0 until 12) {
-                                    kotlinx.coroutines.delay(90)
-                                    if (acc.clickContactResultBelowSearch(targetName)) {
-                                        clickedName = targetName
-                                        finalBody = msgBody
-                                        break
-                                    }
-                                    if (targetName != words[0] && acc.clickContactResultBelowSearch(words[0])) {
-                                        clickedName = words[0]
-                                        finalBody = msgBody
-                                        break
-                                    }
-                                    if (attempt == 2) {
-                                        acc.scrollForwardInPackage("dynamite")
-                                        kotlinx.coroutines.delay(180)
-                                    }
-                                    if (attempt == 4) {
-                                        acc.performGlobal("back")
-                                        kotlinx.coroutines.delay(220)
-                                    }
-                                    if (attempt == 6) {
-                                        val wb = acc.getWindowBounds()
-                                        acc.swipe(wb.centerX().toFloat(), wb.top + wb.height() * 0.78f, wb.centerX().toFloat(), wb.top + wb.height() * 0.30f)
-                                    }
-                                    if (attempt == 9) {
-                                        val wb = acc.getWindowBounds()
-                                        acc.tapAt(wb.centerX().toFloat(), wb.top + wb.height() * 0.65f)
-                                        clickedName = targetName
-                                        finalBody = msgBody
-                                        break
-                                    }
-                                }
-                            }
+                    } else {
+                        // Immediately switch to Tab 2 (Personal Chats) or Tab 3 (Spaces/Groups)
+                        acc.clickGoogleChatBottomTab(isSpaces = isGroupChatSend)
+                        kotlinx.coroutines.delay(160)
+                    }
+
+                    var clickedName: String? = null
+                    var finalBody = msgBody
+                    // Quick direct click on the chat/group in the Tab 2 / Tab 3 list
+                    for (attempt in 0 until 7) {
+                        if (targetName.isNotBlank() && !acc.clickNodeByText(targetName).has("error")) {
+                            clickedName = targetName
+                            break
                         }
-                        if (clickedName != null) {
-                            var readyToType = false
-                            for (w in 0 until 24) {
-                                kotlinx.coroutines.delay(90)
-                                if (acc.hasBottomMessageBox()) {
-                                    readyToType = true
+                        if (twoWordsHint.isNotBlank() && twoWordsHint != targetName && !acc.clickNodeByText(twoWordsHint).has("error")) {
+                            clickedName = twoWordsHint
+                            break
+                        }
+                        if (firstWord.isNotBlank() && firstWord != targetName && !acc.clickNodeByText(firstWord).has("error")) {
+                            clickedName = firstWord
+                            break
+                        }
+                        if (isGroupChatSend && targetName.isBlank()) {
+                            // No group name specified: tap first group row in Spaces
+                            val wb = acc.getWindowBounds()
+                            acc.tapAt(wb.centerX().toFloat(), wb.top + wb.height() * 0.25f)
+                            clickedName = "הקבוצה"
+                            break
+                        }
+                        kotlinx.coroutines.delay(55)
+                    }
+
+                    // Fallback: search bar / New chat only if not visible in the tab list
+                    if (clickedName == null && targetName.isNotBlank()) {
+                        val searchClicked = !acc.clickNodeByText("חיפוש בצ'אט", skipEditable = false).has("error") ||
+                            !acc.clickNodeByText("חיפוש", skipEditable = false).has("error") ||
+                            !acc.clickNodeByText("Search in chat", skipEditable = false).has("error") ||
+                            !acc.clickNodeByText("צ'אט חדש", skipEditable = false).has("error") ||
+                            !acc.clickNodeByText("New chat", skipEditable = false).has("error")
+                        if (searchClicked) {
+                            kotlinx.coroutines.delay(140)
+                            acc.typeIntoFocusedOrEditable(targetName, submitSearch = true)
+                            kotlinx.coroutines.delay(160)
+                            for (attempt in 0 until 8) {
+                                kotlinx.coroutines.delay(70)
+                                if (acc.clickContactResultBelowSearch(targetName)) {
+                                    clickedName = targetName
                                     break
                                 }
-                                if (w == 1 || w == 4 || w == 8 || w == 12) {
-                                    if (!acc.clickNodeByText("סיום", skipEditable = true).has("error") ||
-                                        !acc.clickNodeByText("Done", skipEditable = true).has("error")) {
-                                        kotlinx.coroutines.delay(180)
-                                    }
-                                }
-                                if (w == 2 || w == 6 || w == 10) {
-                                    acc.clickContactResultBelowSearch(clickedName)
-                                }
-                            }
-                            if (!readyToType && selfHealClick("open chat or confirm recipient $clickedName", expectedPkg)) {
-                                kotlinx.coroutines.delay(250)
-                                readyToType = acc.hasBottomMessageBox()
-                            }
-                            if (readyToType) {
-                                kotlinx.coroutines.delay(80)
-                                acc.typeIntoFocusedOrEditable(finalBody, submitSearch = true, bottomOnly = true)
-                                kotlinx.coroutines.delay(120)
-                                if (!acc.clickBottomSendButton()) {
-                                    acc.tapNextToBottomBox()
-                                }
-                                kotlinx.coroutines.delay(180)
-                                if (!isTikTokSend && !autoReturnPkg.isNullOrBlank()) {
-                                    acc.moveCurrentAppToFreeform("Chat")
+                                if (firstWord.isNotBlank() && targetName != firstWord && acc.clickContactResultBelowSearch(firstWord)) {
+                                    clickedName = firstWord
+                                    break
                                 }
                             }
                         }
                     }
-                    val retMatch = rxReturnTarget.find(q)
-                    if (retMatch != null) {
-                        val rawRet = retMatch.groupValues[1].trim()
-                        val retApp = appAliases.entries.sortedByDescending { it.key.length }.firstOrNull { rawRet.contains(it.key) }?.value ?: rawRet
-                        kotlinx.coroutines.delay(350)
-                        toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", retApp))
-                    } else if (!autoReturnPkg.isNullOrBlank()) {
-                        kotlinx.coroutines.delay(220)
-                        toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", autoReturnPkg))
+
+                    if (clickedName != null) {
+                        var readyToType = false
+                        for (w in 0 until 18) {
+                            if (acc.hasBottomMessageBox()) {
+                                readyToType = true
+                                break
+                            }
+                            if (w == 2 || w == 6 || w == 10) {
+                                if (!acc.clickNodeByText("סיום", skipEditable = true).has("error") ||
+                                    !acc.clickNodeByText("Done", skipEditable = true).has("error")) {
+                                    kotlinx.coroutines.delay(120)
+                                }
+                            }
+                            kotlinx.coroutines.delay(55)
+                        }
+                        if (!readyToType && selfHealClick("open chat or confirm recipient $clickedName", expectedPkg)) {
+                            kotlinx.coroutines.delay(180)
+                            readyToType = acc.hasBottomMessageBox()
+                        }
+                        if (readyToType) {
+                            acc.typeIntoFocusedOrEditable(finalBody, submitSearch = true, bottomOnly = true)
+                            kotlinx.coroutines.delay(70)
+                            if (!acc.clickBottomSendButton()) {
+                                acc.tapNextToBottomBox()
+                            }
+                            kotlinx.coroutines.delay(100)
+                            if (!isTikTokSend) {
+                                acc.moveCurrentAppToFreeform("Chat")
+                            }
+                        }
                     }
                 }
-                memoryManager.appendChatMessage(targetName, "המשתמש", msgBody, isBot = false)
-                return "שולח ל$targetName, אדוני."
+                val retMatch = rxReturnTarget.find(q)
+                if (retMatch != null) {
+                    val rawRet = retMatch.groupValues[1].trim()
+                    val retApp = appAliases.entries.sortedByDescending { it.key.length }.firstOrNull { rawRet.contains(it.key) }?.value ?: rawRet
+                    kotlinx.coroutines.delay(220)
+                    toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", retApp))
+                } else if (!autoReturnPkg.isNullOrBlank() && isTikTokSend) {
+                    kotlinx.coroutines.delay(180)
+                    toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", autoReturnPkg))
+                }
+            }
+            val memLabel = targetName.ifBlank { "קבוצה" }
+            if (isGroupChatSend && targetName.isNotBlank()) {
+                memoryManager.saveFact("last_chat_group", targetName)
+                memoryManager.saveFact("chat_group_$targetName", targetName)
+            } else if (targetName.contains(" ")) {
+                memoryManager.saveFact("chat_contact_$targetName", targetName)
+            }
+            memoryManager.appendChatMessage(memLabel, "המשתמש", msgBody, isBot = false)
+            return if (isGroupChatSend) "שולח בקבוצה $memLabel, אדוני." else "שולח ל$memLabel, אדוני."
+        }
+
+        // 1a. T.A.R.S. / J.A.R.V.I.S. Live Personality Parameter Control (Humor / Honesty %)
+        val pctMatch = Regex("(\d{1,3})").find(q)
+        if ((q.contains("הומור") || q.contains("ציניות") || q.contains("humor")) && pctMatch != null && (q.contains("רמת") || q.contains("תוריד") || q.contains("תעלה") || q.contains("כוון") || q.contains("שנה") || q.contains("%"))) {
+            val pct = pctMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 100) ?: 75
+            prefs.humorLevel = pct
+            return "רמת ההומור עודכנה ל-$pct%, אדוני."
+        }
+        if ((q.contains("כנות") || q.contains("ישירות") || q.contains("honesty")) && pctMatch != null && (q.contains("רמת") || q.contains("תוריד") || q.contains("תעלה") || q.contains("כוון") || q.contains("שנה") || q.contains("%"))) {
+            val pct = pctMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 100) ?: 90
+            prefs.honestyLevel = pct
+            return "פרמטר הכנות והישירות עודכן ל-$pct%, אדוני."
+        }
+
+        // 1b. External Speakerphone Instant Control
+        if (q.contains("רמקול חיצוני") || q == "הפעל רמקול" || q == "תדליק רמקול" || q == "תעביר לרמקול") {
+            voiceManager.routeToExternalSpeaker(forceSpeaker = true)
+            return "הרמקול החיצוני הופעל, אדוני."
+        }
+
+        // 1c. Download Song via YouTube -> Share -> Copy Link -> Lulaot (lulaot.co.il -> ytmp3.gl) -> Convert
+        val dlPrefixes = listOf(
+            "תוריד לי את השיר ", "תוריד לי שיר ", "הורד לי שיר ",
+            "תוריד את השיר ", "הורד את השיר ", "להוריד את השיר ",
+            "תוריד שיר ", "הורד שיר ", "להוריד שיר ",
+            "תוריד את ", "הורד שיר: "
+        )
+        val matchedDl = dlPrefixes.firstOrNull { cleanSendHead.startsWith(it) }
+        if (matchedDl != null) {
+            val songName = cleanSendHead
+                .removePrefix(matchedDl)
+                .replace("מיוטיוב", "")
+                .replace("ביוטיוב", "")
+                .replace("מלולאות", "")
+                .replace("בלולאות", "")
+                .trim()
+            if (songName.isNotBlank()) {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val enc = java.net.URLEncoder.encode(songName, "UTF-8")
+                    toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://www.youtube.com/results?search_query=$enc"))
+                    val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+                    if (acc != null) {
+                        for (i in 0 until 28) {
+                            if (acc.getActivePackage().contains("youtube", ignoreCase = true)) break
+                            kotlinx.coroutines.delay(60)
+                        }
+                        kotlinx.coroutines.delay(650)
+                        // Dismiss YouTube popups if present
+                        acc.clickNodeByText("סגירה", skipEditable = true)
+                        var menuOpened = false
+                        for (mTry in 0 until 8) {
+                            if (acc.clickFirstYouTubeVideoMenu()) {
+                                menuOpened = true
+                                break
+                            }
+                            kotlinx.coroutines.delay(180)
+                        }
+                        var copied = false
+                        if (menuOpened) {
+                            kotlinx.coroutines.delay(250)
+                            if (!acc.clickNodeByText("שיתוף", skipEditable = true).has("error") ||
+                                !acc.clickNodeByText("Share", skipEditable = true).has("error")) {
+                                kotlinx.coroutines.delay(300)
+                                if (!acc.clickNodeByText("העתקת הקישור", skipEditable = true).has("error") ||
+                                    !acc.clickNodeByText("העתק קישור", skipEditable = true).has("error") ||
+                                    !acc.clickNodeByText("העתק", skipEditable = true).has("error") ||
+                                    !acc.clickNodeByText("Copy link", skipEditable = true).has("error")) {
+                                    copied = true
+                                    kotlinx.coroutines.delay(180)
+                                }
+                            }
+                        }
+                        // Open Lulaot (lulaot.co.il) directly and tap the red button -> ytmp3.gl
+                        toolRegistry.executeTool("open_url", org.json.JSONObject().put("url", "https://lulaot.co.il/"))
+                        kotlinx.coroutines.delay(900)
+                        // If on lulaot homepage, tap the YouTube-to-MP3 article first
+                        if (acc.clickNodeByText("הורדת MP3 מיוטיוב לחץ כאן", skipEditable = true).has("error")) {
+                            acc.clickNodeByText("הורדת שירים מיוטיוב ל-MP3", skipEditable = true)
+                            kotlinx.coroutines.delay(800)
+                            for (rTry in 0 until 6) {
+                                if (!acc.clickNodeByText("הורדת MP3 מיוטיוב לחץ כאן", skipEditable = true).has("error")) break
+                                kotlinx.coroutines.delay(220)
+                            }
+                        }
+                        // Wait for ytmp3.gl converter page to load ("Convert" button)
+                        var converterReady = false
+                        for (cTry in 0 until 22) {
+                            if (!acc.clickNodeByText("Convert", skipEditable = true).has("error") && false) break
+                            val treeStr = acc.dumpScreenTree().toString()
+                            if (treeStr.contains("Convert", ignoreCase = true) || treeStr.contains("youtube.com/watch", ignoreCase = true)) {
+                                converterReady = true
+                                break
+                            }
+                            kotlinx.coroutines.delay(220)
+                        }
+                        if (converterReady) {
+                            // Focus the link box and paste the copied link
+                            acc.clickNodeByText("youtube.com/watch", skipEditable = false)
+                            kotlinx.coroutines.delay(150)
+                            if (copied) {
+                                acc.pasteClipboardIntoFocusedOrEditable()
+                            }
+                            kotlinx.coroutines.delay(200)
+                            // Fallback if clipboard paste didn't fill the box
+                            val cm = getApplication<Application>().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            val clipUrl = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                            if (clipUrl.contains("youtu")) {
+                                acc.typeIntoFocusedOrEditable(clipUrl, submitSearch = false)
+                                kotlinx.coroutines.delay(180)
+                            }
+                            acc.clickNodeByText("Convert", skipEditable = true)
+                            // Wait for conversion to finish and Download button to appear
+                            for (dTry in 0 until 25) {
+                                val tStr = acc.dumpScreenTree().toString()
+                                if (tStr.contains("Download", ignoreCase = true) && !tStr.contains("initializing conversion", ignoreCase = true)) {
+                                    voiceManager.speak("השיר מוכן להורדה בלולאות, אדוני. לחץ על Download.")
+                                    break
+                                }
+                                kotlinx.coroutines.delay(350)
+                            }
+                        }
+                    }
+                }
+                return "מחפש את '$songName' ביוטיוב ומכין להורדה דרך לולאות, אדוני."
             }
         }
 
