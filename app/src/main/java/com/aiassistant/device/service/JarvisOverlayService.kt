@@ -129,12 +129,12 @@ class QuickCommandReceiver : BroadcastReceiver() {
             return
         }
         // Dispatch directly to active AssistantViewModel (runs in background without opening the app!)
-        val bcast = Intent("com.aiassistant.device.JARVIS_SPOKEN").apply {
+        val bcast = Intent("com.aiassistant.device.ACTION_SPOKEN_COMMAND").apply {
             setPackage(context.packageName)
             putExtra("text", cmd)
         }
         context.sendBroadcast(bcast)
-        showPersistentQuickNotification(context, "בוצע ברקע: "$cmd" — אפשר להקליד פקודה נוספת")
+        showPersistentQuickNotification(context, "בוצע ברקע: '$cmd' — אפשר להקליד פקודה נוספת")
     }
 
     companion object {
