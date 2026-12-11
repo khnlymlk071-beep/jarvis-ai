@@ -157,6 +157,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
         } catch (_: Throwable) {}
         com.aiassistant.device.service.DailyCouncilReceiver.scheduleDailyAt2200(getApplication())
+        com.aiassistant.device.service.QuickCommandReceiver.showPersistentQuickNotification(getApplication())
         try {
             val spokenReceiver = object : android.content.BroadcastReceiver() {
                 override fun onReceive(c: android.content.Context?, i: android.content.Intent?) {
@@ -1008,11 +1009,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", targetAppForSend))
                 }
                 if (acc != null) {
-                    for (waitPkg in 0 until 22) {
-                        if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) break
-                        kotlinx.coroutines.delay(45)
+                    for (waitPkg in 0 until 65) {
+                        if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true) &&
+                            acc.dumpScreenTree().toString().length > 80) {
+                            break
+                        }
+                        kotlinx.coroutines.delay(100)
                     }
-                    kotlinx.coroutines.delay(75)
+                    kotlinx.coroutines.delay(350)
 
                     if (isTikTokSend) {
                         kotlinx.coroutines.delay(180)
@@ -1128,11 +1132,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     !acc.clickNodeByText("New chat", skipEditable = false).has("error")
                                 if (searchClicked) {
                                     searched = true
-                                    kotlinx.coroutines.delay(95)
+                                    kotlinx.coroutines.delay(220)
                                     acc.typeIntoFocusedOrEditable(targetName, submitSearch = true)
-                                    kotlinx.coroutines.delay(180)
+                                    kotlinx.coroutines.delay(450)
                                     acc.clickContactResultBelowSearch(targetName)
-                                    kotlinx.coroutines.delay(95)
+                                    kotlinx.coroutines.delay(250)
                                     continue
                                 }
                             }
@@ -1211,6 +1215,26 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         if (q == "קול איכותי" || q == "קול ג'ימיני") {
             prefs.fastVoiceMode = false
             return "מצב קול איכותי מופעל."
+        }
+        // 1a-00b. Eagle Eye ARIIA Intel Scan (o-Lmjw2yyII) & HAL 9000 (NqCCubrky00)
+        if (q.contains("דוח מודיעין") || q.contains("סריקת אריה") || q.contains("מצב אריה")) {
+            val notifs = try {
+                com.aiassistant.device.service.AssistantNotificationListenerService.getRecentNotifications(10).optJSONArray("notifications")?.length() ?: 0
+            } catch (_: Throwable) { 0 }
+            val accOk = com.aiassistant.device.service.AssistantAccessibilityService.instance != null
+            return "סריקת ARIIA הושלמה: $notifs התראות אחרונות נסרקו, נגישות=${if (accOk) "פעילה" else "כבויה"}, זיכרון פעיל. מוכן לפקודה, אדוני."
+        }
+        if (q.contains("פתח את הדלתות") || q.contains("האל 9000")) {
+            return "מצטער דייב, אני חושש שאני לא יכול לעשות את זה... סתם, אדוני — כל המערכות פתוחות בפניך."
+        }
+
+        if (q.contains("עיצוב אדום") || q.contains("מצב הוט רוד") || q.contains("צבע אדום")) {
+            prefs.hotrodTheme = true
+            return "משנה עיצוב הולוגרפי לאדום-זהב של איירון מן, אדוני."
+        }
+        if (q.contains("עיצוב כחול") || q.contains("מצב כחול") || q.contains("עיצוב רגיל")) {
+            prefs.hotrodTheme = false
+            return "מחזיר עיצוב הולוגרפי לכחול סייבר, אדוני."
         }
         if (q.contains("מי האדמין") || q.contains("זיהוי אדמין") || q == "אדמין") {
             return "אדמין מאומת: אתה הבוס היחיד של המערכת, אדוני. כל ההגנות והבקרה אצלך."

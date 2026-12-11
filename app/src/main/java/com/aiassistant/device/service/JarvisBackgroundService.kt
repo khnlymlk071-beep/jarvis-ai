@@ -207,9 +207,10 @@ class JarvisBackgroundService : Service() {
         val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("J.A.R.V.I.S. פעיל ברקע")
-            .setContentText("מאזין לפקודות קוליות גם כשהמסך כבוי")
+            .setContentText("מאזין לפקודות קוליות — ניתן גם להקליד ישירות מכאן")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pi)
+            .addAction(com.aiassistant.device.service.QuickCommandReceiver.buildQuickReplyAction(this))
             .setOngoing(true)
             .build()
     }

@@ -120,6 +120,78 @@ class JarvisOverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 }
 
+class QuickCommandReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val results = androidx.core.app.RemoteInput.getResultsFromIntent(intent)
+        val cmd = results?.getCharSequence(KEY_QUICK_CMD)?.toString()?.trim().orEmpty()
+        if (cmd.isBlank()) {
+            showPersistentQuickNotification(context)
+            return
+        }
+        // Dispatch directly to active AssistantViewModel (runs in background without opening the app!)
+        val bcast = Intent("com.aiassistant.device.JARVIS_SPOKEN").apply {
+            setPackage(context.packageName)
+            putExtra("text", cmd)
+        }
+        context.sendBroadcast(bcast)
+        showPersistentQuickNotification(context, "בוצע ברקע: "$cmd" — אפשר להקליד פקודה נוספת")
+    }
+
+    companion object {
+        const val CHANNEL_ID = "jarvis_quick_input_channel"
+        const val NOTIF_ID = 4205
+        const val KEY_QUICK_CMD = "jarvis_quick_cmd"
+
+        fun buildQuickReplyAction(context: Context): androidx.core.app.NotificationCompat.Action {
+            val remoteInput = androidx.core.app.RemoteInput.Builder(KEY_QUICK_CMD)
+                .setLabel("הקלד פקודה או הודעה לג'רוויס...")
+                .build()
+            val replyIntent = Intent(context, QuickCommandReceiver::class.java)
+            val flags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
+            } else {
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val replyPi = android.app.PendingIntent.getBroadcast(context, 4205, replyIntent, flags)
+            return androidx.core.app.NotificationCompat.Action.Builder(
+                android.R.drawable.ic_menu_edit,
+                "כתוב לג'רוויס",
+                replyPi
+            ).addRemoteInput(remoteInput).build()
+        }
+
+        fun showPersistentQuickNotification(context: Context, statusText: String = "לחץ 'כתוב לג'רוויס' כדי להקליד מכל מסך בלי לפתוח את האפליקציה") {
+            try {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    val ch = android.app.NotificationChannel(
+                        CHANNEL_ID,
+                        "J.A.R.V.I.S. שורת פקודה מהירה",
+                        android.app.NotificationManager.IMPORTANCE_LOW
+                    )
+                    nm.createNotificationChannel(ch)
+                }
+                val openIntent = Intent(context, com.aiassistant.device.MainActivity::class.java)
+                val openPi = android.app.PendingIntent.getActivity(
+                    context, 4206, openIntent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                )
+                val notif = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setContentTitle("J.A.R.V.I.S. • הקלדה מהירה")
+                    .setContentText(statusText)
+                    .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(statusText))
+                    .setSmallIcon(android.R.drawable.ic_menu_edit)
+                    .setContentIntent(openPi)
+                    .addAction(buildQuickReplyAction(context))
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .build()
+                nm.notify(NOTIF_ID, notif)
+            } catch (_: Throwable) {}
+        }
+    }
+}
+
 class DailyCouncilReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val prefs = PreferencesManager(context)

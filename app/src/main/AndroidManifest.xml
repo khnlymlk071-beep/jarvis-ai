@@ -99,6 +99,7 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".service.DailyCouncilReceiver" android:exported="false" />
+        <receiver android:name=".service.QuickCommandReceiver" android:exported="false" />
         <receiver
             android:name=".service.MorningBriefingReceiver"
             android:exported="true">

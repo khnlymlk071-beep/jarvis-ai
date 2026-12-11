@@ -115,6 +115,10 @@ class PreferencesManager(context: Context) {
         get() = prefs.getBoolean("fast_voice_mode", true)
         set(value) = prefs.edit().putBoolean("fast_voice_mode", value).apply()
 
+    var hotrodTheme: Boolean
+        get() = prefs.getBoolean("hotrod_theme", false)
+        set(value) = prefs.edit().putBoolean("hotrod_theme", value).apply()
+
     var liveVoiceName: String
         get() = prefs.getString("gemini_live_voice", "Enceladus") ?: "Enceladus"
         set(value) = prefs.edit().putString("gemini_live_voice", value.trim()).apply()
