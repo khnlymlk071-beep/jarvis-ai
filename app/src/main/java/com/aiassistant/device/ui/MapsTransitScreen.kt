@@ -144,6 +144,11 @@ fun MapsTransitScreen(
     var busResult by remember { mutableStateOf("") }
 
     var gpsAccuracyMeters by remember { mutableStateOf<Int?>(null) }
+    var hasGpsLock by remember { mutableStateOf(false) }
+    val prefs = remember { com.aiassistant.device.data.PreferencesManager(context) }
+    var locationSourceLabel by remember { mutableStateOf("מאמת מיקום...") }
+    var manualLocText by remember { mutableStateOf(prefs.savedHomeAddress) }
+    var showManualLocBar by remember { mutableStateOf(false) }
 
     @SuppressLint("MissingPermission")
     fun applyBestLocation(loc: android.location.Location) {
@@ -158,12 +163,6 @@ fun MapsTransitScreen(
             locationSourceLabel = "📡 $provLabel (${loc.accuracy.toInt()}מ')"
         }
     }
-
-    var hasGpsLock by remember { mutableStateOf(false) }
-    val prefs = remember { com.aiassistant.device.data.PreferencesManager(context) }
-    var locationSourceLabel by remember { mutableStateOf("מאמת מיקום...") }
-    var manualLocText by remember { mutableStateOf(prefs.savedHomeAddress) }
-    var showManualLocBar by remember { mutableStateOf(false) }
 
     @SuppressLint("MissingPermission")
     fun refreshLocation() {

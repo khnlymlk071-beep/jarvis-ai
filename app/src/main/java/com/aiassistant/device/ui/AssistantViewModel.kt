@@ -1213,7 +1213,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             } else if (targetName.contains(" ")) {
                 memoryManager.saveFact("chat_contact_$targetName", targetName)
             }
-            memoryManager.appendChatMessage(memLabel, "המשתמש", msgBody, isBot = false)
+            memoryManager.appendChatMessage(memLabel, "המשתמש", rawMsgBody, isBot = false)
             return if (isGroupChatSend) "שולח בקבוצה $memLabel, אדוני." else "שולח ל$memLabel, אדוני."
         }
 
@@ -2321,7 +2321,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         disableThinking = true
                     )
                 }
-                val rewritten = res?.getOrNull()?.text?.trim()?.trim('"', '״', ''').orEmpty()
+                val rewritten = res?.getOrNull()?.text?.trim()?.trim('"', '״').orEmpty()
                 if (rewritten.isNotBlank() && rewritten.length <= trimmed.length * 3 + 25) {
                     return rewritten
                 }
