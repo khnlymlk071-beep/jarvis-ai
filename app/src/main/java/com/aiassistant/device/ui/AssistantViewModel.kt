@@ -34,6 +34,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 class AssistantViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        @Volatile var activeInstance: java.lang.ref.WeakReference<AssistantViewModel>? = null
+    }
     val prefs = PreferencesManager(application)
     val memoryManager = MemoryManager(application)
     private val apiClient = GeminiApiClient()

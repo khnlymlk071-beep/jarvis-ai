@@ -178,7 +178,6 @@ class QuickCommandReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        @Volatile var activeInstance: java.lang.ref.WeakReference<AssistantViewModel>? = null
         const val CHANNEL_ID = "jarvis_quick_input_channel"
         const val NOTIF_ID = 4205
         const val KEY_QUICK_CMD = "jarvis_quick_cmd"
