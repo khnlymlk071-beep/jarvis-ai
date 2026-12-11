@@ -210,7 +210,6 @@ class JarvisBackgroundService : Service() {
             .setContentText("מאזין לפקודות קוליות — ניתן גם להקליד ישירות מכאן")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pi)
-            .addAction(com.aiassistant.device.service.QuickCommandReceiver.buildQuickReplyAction(this))
             .setOngoing(true)
             .build()
     }

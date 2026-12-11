@@ -124,20 +124,61 @@ class QuickCommandReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val results = intent?.let { androidx.core.app.RemoteInput.getResultsFromIntent(it) }
         val cmd = results?.getCharSequence(KEY_QUICK_CMD)?.toString()?.trim().orEmpty()
-        if (cmd.isBlank()) {
-            showPersistentQuickNotification(context)
+        // Re-post the exact same single notification to clear Android's RemoteInput spinner without duplicating or echoing user text
+        showPersistentQuickNotification(context)
+        if (cmd.isBlank()) return
+
+        val activeVm = com.aiassistant.device.ui.AssistantViewModel.activeInstance?.get()
+        if (activeVm != null) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                activeVm.sendMessage(cmd)
+            }
             return
         }
-        // Dispatch directly to active AssistantViewModel (runs in background without opening the app!)
-        val bcast = Intent("com.aiassistant.device.ACTION_SPOKEN_COMMAND").apply {
-            setPackage(context.packageName)
-            putExtra("text", cmd)
+
+        // App is closed in memory -> execute command directly in background using AgentEngine + VoiceManager!
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val appCtx = context.applicationContext
+                val prefs = PreferencesManager(appCtx)
+                val key = prefs.getPrimaryApiKey()
+                if (key.isNotBlank()) {
+                    val memory = MemoryManager(appCtx)
+                    val apiClient = com.aiassistant.device.agent.GeminiApiClient()
+                    val registry = com.aiassistant.device.agent.ToolRegistry(appCtx, prefs, apiClient, memory)
+                    val engine = com.aiassistant.device.agent.GeminiAgentEngine(apiClient, registry, memory, prefs)
+                    val model = prefs.modelName.ifBlank { "gemini-2.5-flash" }
+                    val res = engine.runTurn(
+                        userMessage = cmd,
+                        apiKey = key,
+                        model = model,
+                        systemPrompt = prefs.systemPrompt,
+                        maxSteps = 12,
+                        requireConfirmationForSensitive = false,
+                        onToolLog = { _, _, _, _ -> },
+                        onConfirmSensitiveTool = { true }
+                    )
+                    res.onSuccess { reply ->
+                        val clean = reply.trim()
+                        if (clean.isNotBlank()) {
+                            val vm = VoiceManager(appCtx)
+                            val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+                            vm.speak(clean, instantLocal = true) { done.complete(Unit) }
+                            kotlinx.coroutines.withTimeoutOrNull(12_000L) { done.await() }
+                            vm.release()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { pending.finish() } catch (_: Throwable) {}
+            }
         }
-        context.sendBroadcast(bcast)
-        showPersistentQuickNotification(context, "בוצע ברקע: '$cmd' — אפשר להקליד פקודה נוספת")
     }
 
     companion object {
+        @Volatile var activeInstance: java.lang.ref.WeakReference<AssistantViewModel>? = null
         const val CHANNEL_ID = "jarvis_quick_input_channel"
         const val NOTIF_ID = 4205
         const val KEY_QUICK_CMD = "jarvis_quick_cmd"

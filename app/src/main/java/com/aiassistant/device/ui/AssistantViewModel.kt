@@ -157,6 +157,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
         } catch (_: Throwable) {}
         com.aiassistant.device.service.DailyCouncilReceiver.scheduleDailyAt2200(getApplication())
+        activeInstance = java.lang.ref.WeakReference(this)
         com.aiassistant.device.service.QuickCommandReceiver.showPersistentQuickNotification(getApplication())
         try {
             val spokenReceiver = object : android.content.BroadcastReceiver() {
@@ -591,9 +592,29 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val specialistHint = detectSpecialistAppContext(expandedInput)
         val isTaskMode = (_chatMode.value == 1) || isMultiStepTaskRequest(trimmed)
         val chosenModel = if (isTaskMode) prefs.seniorAdvisorModel else prefs.modelName
-        val tarsTone = "הגדרות אישיות בזמן אמת (TARS/JARVIS): רמת הומור ושנינות = ${prefs.humorLevel}%, רמת ישירות וכנות = ${prefs.honestyLevel}%. התאם את הטון שלך בדיוק לאחוזים אלה."
+        val liveCtx = buildString {
+            try {
+                val app = getApplication<Application>()
+                val nowStr = java.text.SimpleDateFormat("HH:mm (EEEE)", java.util.Locale("he", "IL")).format(java.util.Date())
+                val bm = app.getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+                val bat = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                val accPkg = com.aiassistant.device.service.AssistantAccessibilityService.instance?.getActivePackage().orEmpty().ifBlank { "none" }
+                val notifs = try {
+                    val arr = com.aiassistant.device.service.AssistantNotificationListenerService.getRecentNotifications(3).optJSONArray("notifications")
+                    if (arr != null && arr.length() > 0) {
+                        (0 until arr.length()).mapNotNull { idx ->
+                            val o = arr.optJSONObject(idx)
+                            val t = o?.optString("title", "").orEmpty()
+                            if (t.isNotBlank()) t else null
+                        }.joinToString(" | ")
+                    } else "none"
+                } catch (_: Throwable) { "none" }
+                append("LIVE_CONTEXT: time=$nowStr, battery=${bat}%, active_app=$accPkg, recent_notifs=[$notifs]")
+            } catch (_: Throwable) {}
+        }
+        val tarsTone = "$liveCtx\nהגדרות אישיות בזמן אמת (TARS/JARVIS): רמת הומור ושנינות = ${prefs.humorLevel}%, רמת ישירות וכנות = ${prefs.honestyLevel}%. התאם את הטון שלך בדיוק לאחוזים אלה."
         val effectivePrompt = if (specialistHint != null) "$specialistHint\n$tarsTone\n${prefs.systemPrompt}" else "$tarsTone\n${prefs.systemPrompt}"
-        val chosenMaxSteps = if (isTaskMode) 25 else 6
+        val chosenMaxSteps = if (isTaskMode) 25 else 15
         if (isTaskMode) {
             _messages.value = _messages.value + ChatMessage(
                 role = MessageRole.TOOL_LOG,
@@ -605,7 +626,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
         activeJob = viewModelScope.launch {
             val result = agentEngine.runTurn(
-                userMessage = trimmed,
+                userMessage = expandedInput,
                 apiKey = prefs.apiKey,
                 model = chosenModel,
                 systemPrompt = effectivePrompt,
@@ -1008,7 +1029,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 if (acc == null || !acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) {
                     toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", targetAppForSend))
                 }
-                if (acc != null) {
+                if (acc == null) {
+                    reportAsyncOutcome(false, "⚠️ שירות הנגישות של ג'רוויס כבוי — הפעל אותו בהגדרות כדי שאוכל לשלוח הודעות אוטומטית.", "GoogleChat")
+                } else {
                     for (waitPkg in 0 until 65) {
                         if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true) &&
                             acc.dumpScreenTree().toString().length > 80) {
@@ -1081,14 +1104,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 }
                             }
 
-                            // State 3b: Profile bottom sheet (e.g. email '@gmail.com' / contact card) opened -> dismiss with Back!
+                            // State 3b: Profile bottom sheet (contact card) opened -> dismiss with Back! (Never trigger on '@' in chat previews)
                             val isProfileSheet = !hasBox && (
-                                headerMatches ||
-                                screenDump.contains("@") ||
                                 screenDump.contains("שליחת אימייל") ||
-                                screenDump.contains("התקשרות") ||
                                 screenDump.contains("קביעת פגישה") ||
-                                screenDump.contains("Send email")
+                                screenDump.contains("הוספה לאנשי קשר") ||
+                                screenDump.contains("Send email") ||
+                                screenDump.contains("Schedule a meeting")
                             )
                             if (isProfileSheet) {
                                 acc.performGlobal("back")

@@ -157,50 +157,113 @@ fun MapsTransitScreen(
         }
     }
 
+    var hasGpsLock by remember { mutableStateOf(false) }
+
     @SuppressLint("MissingPermission")
     fun refreshLocation() {
         try {
+            val fineOk = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_FINE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val coarseOk = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!fineOk && !coarseOk) return
+
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            // 1. Pick the most accurate recent cached fix first (never blindly take coarse network over GPS)
-            val cached = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-                .mapNotNull { p -> try { lm.getLastKnownLocation(p) } catch (_: Throwable) { null } }
-                .filter { System.currentTimeMillis() - it.time < 5 * 60 * 1000L }
-                .minByOrNull { it.accuracy }
-            if (cached != null) {
-                applyBestLocation(cached)
+            val allProviders = buildList {
+                add(LocationManager.GPS_PROVIDER)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    add(LocationManager.FUSED_PROVIDER)
+                }
+                add(LocationManager.NETWORK_PROVIDER)
+                add(LocationManager.PASSIVE_PROVIDER)
             }
-            // 2. Request live GPS fix (high accuracy, not regional cell-tower)
+            val fixes = allProviders.mapNotNull { p -> try { lm.getLastKnownLocation(p) } catch (_: Throwable) { null } }
+            val bestFix = fixes
+                .filter { System.currentTimeMillis() - it.time < 30 * 60 * 1000L }
+                .minByOrNull { it.accuracy }
+                ?: fixes.maxByOrNull { it.time }
+            if (bestFix != null) {
+                hasGpsLock = true
+                applyBestLocation(bestFix)
+            }
+
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.getCurrentLocation(LocationManager.GPS_PROVIDER, null, context.mainExecutor) { loc ->
-                        if (loc != null) applyBestLocation(loc)
+                for (p in allProviders.take(3)) {
+                    if (try { lm.isProviderEnabled(p) } catch (_: Throwable) { false }) {
+                        try {
+                            lm.getCurrentLocation(p, null, context.mainExecutor) { loc ->
+                                if (loc != null) {
+                                    hasGpsLock = true
+                                    applyBestLocation(loc)
+                                }
+                            }
+                        } catch (_: Throwable) {}
                     }
                 }
-                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.getCurrentLocation(LocationManager.NETWORK_PROVIDER, null, context.mainExecutor) { loc ->
-                        if (loc != null && (gpsAccuracyMeters == null || loc.accuracy < (gpsAccuracyMeters ?: 9999))) {
-                            applyBestLocation(loc)
-                        }
+            }
+            val listener = object : android.location.LocationListener {
+                override fun onLocationChanged(loc: android.location.Location) {
+                    hasGpsLock = true
+                    applyBestLocation(loc)
+                    if (loc.accuracy <= 25f) {
+                        try { lm.removeUpdates(this) } catch (_: Throwable) {}
                     }
                 }
-            } else {
-                val listener = object : android.location.LocationListener {
-                    override fun onLocationChanged(loc: android.location.Location) {
-                        applyBestLocation(loc)
-                        if (loc.accuracy <= 25f) {
-                            try { lm.removeUpdates(this) } catch (_: Throwable) {}
-                        }
-                    }
-                }
-                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, listener, android.os.Looper.getMainLooper())
+            }
+            for (p in allProviders.take(3)) {
+                if (try { lm.isProviderEnabled(p) } catch (_: Throwable) { false }) {
+                    try {
+                        lm.requestLocationUpdates(p, 1000L, 1f, listener, android.os.Looper.getMainLooper())
+                    } catch (_: Throwable) {}
                 }
             }
         } catch (_: Throwable) {}
     }
 
-    LaunchedEffect(Unit) {
+    val locPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) {
         refreshLocation()
+    }
+
+    LaunchedEffect(Unit) {
+        val fineOk = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!fineOk) {
+            locPermLauncher.launch(arrayOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION
+            ))
+        }
+        refreshLocation()
+        kotlinx.coroutines.delay(1500L)
+        if (!hasGpsLock) {
+            // Indoor fallback via IP geolocation so map never stays stuck at hardcoded Jerusalem
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val body = mapHttpClient.newCall(Request.Builder().url("https://ipwho.is/").build()).execute().use { r ->
+                        if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                    }
+                    val obj = JSONObject(body)
+                    if (obj.optBoolean("success", false)) {
+                        val ipLat = obj.optDouble("latitude", Double.NaN)
+                        val ipLon = obj.optDouble("longitude", Double.NaN)
+                        if (!ipLat.isNaN() && !ipLon.isNaN() && !hasGpsLock) {
+                            withContext(Dispatchers.Main) {
+                                myLat = ipLat
+                                myLon = ipLon
+                                userLat = ipLat
+                                userLon = ipLon
+                                gpsAccuracyMeters = 1500
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+        }
     }
     LaunchedEffect(isLiveNav) {
         while (isLiveNav) {

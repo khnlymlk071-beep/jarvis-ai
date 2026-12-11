@@ -137,9 +137,23 @@ fun JarvisHolographicCore(
         }
     }
 
+    val isHotrod = remember(isRunning, isListening, timeStr) {
+        try { com.aiassistant.device.data.PreferencesManager(ctx).hotrodTheme } catch (_: Throwable) { false }
+    }
+    val accActive = remember(timeStr, isRunning) {
+        com.aiassistant.device.service.AssistantAccessibilityService.instance != null
+    }
     val isAlertState = (batteryPct in 1..15 && !isCharging) || !isOnline
-    val cyan = if (isAlertState) androidx.compose.ui.graphics.Color(0xFFFF9800) else androidx.compose.ui.graphics.Color(0xFF00E5FF)
-    val electric = if (isAlertState) androidx.compose.ui.graphics.Color(0xFFFF5722) else androidx.compose.ui.graphics.Color(0xFF2979FF)
+    val cyan = when {
+        isAlertState -> androidx.compose.ui.graphics.Color(0xFFFF9800)
+        isHotrod -> androidx.compose.ui.graphics.Color(0xFFFFD54F)
+        else -> androidx.compose.ui.graphics.Color(0xFF00E5FF)
+    }
+    val electric = when {
+        isAlertState -> androidx.compose.ui.graphics.Color(0xFFFF5722)
+        isHotrod -> androidx.compose.ui.graphics.Color(0xFFFF3D00)
+        else -> androidx.compose.ui.graphics.Color(0xFF2979FF)
+    }
     val statusText = when {
         bootPhase -> "מכייל מערכת HUD... אונליין, אדוני"
         isListening -> "מאזין לקולך..."
@@ -247,7 +261,7 @@ fun JarvisHolographicCore(
 
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                text = "BAT ${batteryPct}%${if (isCharging) "+" else ""}  |  ${if (isOnline) "NET OK" else "OFFLINE"}  |  $timeStr",
+                text = "BAT ${batteryPct}%${if (isCharging) "+" else ""} | ${if (isOnline) "NET" else "OFF"} | ${if (accActive) "ACC" else "NO-ACC"} | $timeStr",
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                 style = MaterialTheme.typography.labelSmall,
                 color = cyan.copy(alpha = 0.8f)

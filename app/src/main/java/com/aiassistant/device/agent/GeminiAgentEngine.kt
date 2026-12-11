@@ -93,12 +93,13 @@ class GeminiAgentEngine(
             put("parts", userParts)
         })
 
-        val toolDeclarations = if (maxSteps <= 6) toolRegistry.getCompactToolDeclarations() else toolRegistry.getFunctionDeclarations()
+        val toolDeclarations = if (maxSteps <= 4) toolRegistry.getCompactToolDeclarations() else toolRegistry.getFunctionDeclarations()
         val msgRule = "MESSAGING RULE: 'שלח ל...' / 'send to...' ALWAYS means Google Chat (launch_app 'Chat', NEVER WhatsApp or SMS unless explicitly named). 'Sending' means FULL execution: open Chat -> open/search contact -> type message -> click Send (NEVER stop after just opening!)."
-        val enrichedPrompt = if (maxSteps <= 6) {
+        val reasoningProtocol = "CONTEXTUAL REASONING & LOGISTICS PROTOCOL (Watney/JARVIS/OS1): (1) Read LIVE_CONTEXT (active app, notifications, time, battery) to resolve pronouns like 'לו'/'שם'/'פה'. (2) 'Do the Math': decompose multi-step tasks into clear sub-steps; after each UI action inspect 'screen_tree_after' and 'active_package' before acting next. (3) If a popup/wrong screen blocks you, dismiss or navigate back and adapt. (4) Never claim 'בוצע' unless the final state is verified."
+        val enrichedPrompt = if (maxSteps <= 4) {
             "You are ${prefs.assistantName}, fast AI butler. $msgRule Execute concisely via tools and reply in 1 crisp sentence. If audio is noise, reply [SILENT].\n" + systemPrompt.lines().firstOrNull().orEmpty()
         } else {
-            "VISION SELF-CORRECTION: After UI clicks/typing, verify with screen_get_ui_tree or screen_take_screenshot. If a popup or ad blocks you, dismiss it automatically and retry!\n$msgRule\nYour name is ${prefs.assistantName}. SILENCE ON NOISE: If audio is only background room noise, breathing, or unclear fragments not directed at you, reply strictly [SILENT]. Only say 'כן אדוני?' / 'לשירותך, בוס.' when the user clearly calls your name.\n" + systemPrompt + memoryManager.getAllFactsFormatted()
+            "$reasoningProtocol\n$msgRule\nYour name is ${prefs.assistantName}. SILENCE ON NOISE: If audio is only background room noise, breathing, or unclear fragments not directed at you, reply strictly [SILENT]. Only say 'כן אדוני?' / 'לשירותך, בוס.' when the user clearly calls your name.\n" + systemPrompt + memoryManager.getAllFactsFormatted()
         }
 
         val userTextForPlaybook = userParts.optJSONObject(0)?.optString("text", "").orEmpty()
@@ -146,7 +147,19 @@ class GeminiAgentEngine(
                         }
 
                         val execResult = if (approved) {
-                            toolRegistry.executeTool(call.name, call.args)
+                            val r = toolRegistry.executeTool(call.name, call.args)
+                            val uiActionTools = setOf("launch_app", "screen_click_text", "screen_tap", "screen_type", "screen_swipe", "screen_scroll", "screen_press_back")
+                            if (!r.json.has("error") && uiActionTools.contains(call.name)) {
+                                try {
+                                    kotlinx.coroutines.delay(350)
+                                    val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+                                    if (acc != null) {
+                                        r.json.put("active_package", acc.getActivePackage())
+                                        r.json.put("screen_tree_after", acc.dumpScreenTree().toString().take(2400))
+                                    }
+                                } catch (_: Throwable) {}
+                            }
+                            r
                         } else {
                             ToolExecutionResult(
                                 json = JSONObject().put("error", "User denied permission for ${call.name}.")
@@ -181,13 +194,11 @@ class GeminiAgentEngine(
                 }
             }
 
-            val instantActionTools = setOf(
-                "launch_app", "open_split_screen", "open_url", "toggle_flashlight", "adjust_volume",
-                "set_brightness", "screen_click_text", "screen_tap", "screen_type", "screen_swipe"
-            )
-            if (maxSteps <= 6 && results.size == 1) {
+            val hardwareToggleTools = setOf("toggle_flashlight", "adjust_volume", "set_brightness")
+            val isMultiRequest = userTextForPlaybook.contains("וגם") || userTextForPlaybook.contains("ואז") || userTextForPlaybook.contains("אחרי")
+            if (maxSteps <= 6 && results.size == 1 && !isMultiRequest) {
                 val (onlyCall, onlyRes) = results[0]
-                if (!onlyRes.json.has("error") && instantActionTools.contains(onlyCall.name)) {
+                if (!onlyRes.json.has("error") && hardwareToggleTools.contains(onlyCall.name)) {
                     return Result.success("בוצע, אדוני.")
                 }
             }

@@ -328,7 +328,25 @@ class VoiceManager(context: Context) {
         return header + pcm
     }
 
-    private fun speakWithAndroidTts(text: String, onDone: (() -> Unit)?) {
+    private fun cleanForSpeech(raw: String): String {
+        return raw
+            .replace(Regex("https?://\\S+"), "")
+            .replace("**", "")
+            .replace("__", "")
+            .replace("`", "")
+            .replace("###", "")
+            .replace("##", "")
+            .replace("#", "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun speakWithAndroidTts(rawText: String, onDone: (() -> Unit)?) {
+        val text = cleanForSpeech(rawText)
+        if (text.isBlank()) {
+            onDone?.invoke()
+            return
+        }
         routeToExternalSpeaker()
         tts?.setPitch(prefs.voicePitch)
         if (ttsReady) {
