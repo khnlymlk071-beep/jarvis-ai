@@ -849,7 +849,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             if (acc.getActivePackage().contains("dynamite", ignoreCase = true)) break
                             kotlinx.coroutines.delay(60)
                         }
-                        acc.moveCurrentAppToFreeform("Chat")
                         kotlinx.coroutines.delay(350)
                         if (acc.clickNodeByText(contactOnly).has("error")) {
                             if (!acc.clickNodeByText("חיפוש", skipEditable = false).has("error") || !acc.clickNodeByText("Search", skipEditable = false).has("error")) {
@@ -995,10 +994,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
         if (computedTarget != null && computedBody.isNotBlank()) {
             val targetName = computedTarget
-            val msgBody = computedBody
+            val rawMsgBody = computedBody
+            val isAskPrefix = matchedSendPrefix?.contains("שאל") == true
             val firstWord = computedFirstWord.ifBlank { targetName }
             val twoWordsHint = computedTwoWords
             viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val msgDeferred = kotlinx.coroutines.async { rewriteIndirectHebrewMessage(rawMsgBody, targetName, isAskPrefix) }
                 // Tier 1: 100% Silent HTTP Webhook (no UI switch at all)
                 val webhookUrl = if (targetName.isNotBlank()) prefs.findWebhookForContact(targetName) ?: if (firstWord.isNotBlank()) prefs.findWebhookForContact(firstWord) else null else null
                 if (webhookUrl != null) {
@@ -1032,17 +1033,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 if (acc == null || !acc.getActivePackage().contains(expectedPkg, ignoreCase = true)) {
                     toolRegistry.executeTool("launch_app", org.json.JSONObject().put("app_name_or_package", targetAppForSend))
                 }
+                val msgBody = msgDeferred.await()
                 if (acc == null) {
                     reportAsyncOutcome(false, "⚠️ שירות הנגישות של ג'רוויס כבוי — הפעל אותו בהגדרות כדי שאוכל לשלוח הודעות אוטומטית.", "GoogleChat")
                 } else {
-                    for (waitPkg in 0 until 65) {
+                    for (waitPkg in 0 until 120) {
                         if (acc.getActivePackage().contains(expectedPkg, ignoreCase = true) &&
                             acc.dumpScreenTree().toString().length > 80) {
                             break
                         }
-                        kotlinx.coroutines.delay(100)
+                        kotlinx.coroutines.delay(40)
                     }
-                    kotlinx.coroutines.delay(350)
+                    kotlinx.coroutines.delay(80)
 
                     if (isTikTokSend) {
                         kotlinx.coroutines.delay(180)
@@ -1074,11 +1076,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             // State 1: Already inside the target conversation -> type (no keyboard jump), click Send once, verify box cleared, then Freeform!
                             if (hasBox && (headerMatches || (isGroupChatSend && targetName.isBlank()))) {
                                 acc.typeIntoFocusedOrEditable(msgBody, submitSearch = false, bottomOnly = true)
-                                kotlinx.coroutines.delay(140)
+                                kotlinx.coroutines.delay(45)
                                 if (!acc.clickBottomSendButton()) {
                                     acc.tapNextToBottomBox()
                                 }
-                                kotlinx.coroutines.delay(420)
+                                kotlinx.coroutines.delay(150)
                                 if (!acc.isBottomBoxEmpty()) {
                                     // Retry Send once if text is still sitting in the input box
                                     if (!acc.clickBottomSendButton()) {
@@ -1086,15 +1088,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     }
                                     kotlinx.coroutines.delay(250)
                                 }
-                                acc.moveCurrentAppToFreeform("Chat")
-                                sent = true
+                                        sent = true
                                 break
                             }
 
                             // State 2: Inside a DIFFERENT conversation -> go Back to chat list
                             if (hasBox && !headerMatches) {
                                 acc.performGlobal("back")
-                                kotlinx.coroutines.delay(140)
+                                kotlinx.coroutines.delay(55)
                                 continue
                             }
 
@@ -1131,7 +1132,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 tappedContact = true
                             }
                             if (tappedContact) {
-                                kotlinx.coroutines.delay(105)
+                                kotlinx.coroutines.delay(45)
                                 continue
                             }
 
@@ -1139,7 +1140,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             if (!tabSwitched) {
                                 acc.clickGoogleChatBottomTab(isSpaces = isGroupChatSend)
                                 tabSwitched = true
-                                kotlinx.coroutines.delay(105)
+                                kotlinx.coroutines.delay(45)
                                 if (isGroupChatSend && targetName.isBlank()) {
                                     val wb = acc.getWindowBounds()
                                     acc.tapAt(wb.centerX().toFloat(), wb.top + wb.height() * 0.25f)
@@ -1157,11 +1158,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     !acc.clickNodeByText("New chat", skipEditable = false).has("error")
                                 if (searchClicked) {
                                     searched = true
-                                    kotlinx.coroutines.delay(220)
+                                    kotlinx.coroutines.delay(80)
                                     acc.typeIntoFocusedOrEditable(targetName, submitSearch = true)
-                                    kotlinx.coroutines.delay(450)
+                                    kotlinx.coroutines.delay(220)
                                     acc.clickContactResultBelowSearch(targetName)
-                                    kotlinx.coroutines.delay(250)
+                                    kotlinx.coroutines.delay(90)
                                     continue
                                 }
                             }
@@ -1179,8 +1180,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             if (!acc.clickBottomSendButton()) acc.tapNextToBottomBox()
                             kotlinx.coroutines.delay(150)
                             if (acc.isBottomBoxEmpty()) {
-                                acc.moveCurrentAppToFreeform("Chat")
-                                sent = true
+                                        sent = true
                             }
                         }
                         if (!sent) {
@@ -1658,7 +1658,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         com.aiassistant.device.tools.AppLauncherTool(getApplication()).launchApp("Chat")
                         kotlinx.coroutines.delay(280)
-                        com.aiassistant.device.service.AssistantAccessibilityService.instance?.moveCurrentAppToFreeform("Chat")
                     }
                 } else {
                     com.aiassistant.device.tools.AppLauncherTool(getApplication()).launchApp(mapped)
@@ -2293,6 +2292,63 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             return true
         }
         return false
+    }
+
+    private suspend fun rewriteIndirectHebrewMessage(rawBody: String, targetName: String, isAsk: Boolean): String {
+        val trimmed = rawBody.trim()
+        val hasThirdPerson = Regex("\\b(הוא|היא|הם|הן|שיא|שיה|שית|שת|שיק|שתק|שיב|שתב|שאני)\\b").containsMatchIn(trimmed) ||
+            trimmed.startsWith("שאני ") || (trimmed.startsWith("ש") && isAsk) ||
+            trimmed.contains(" הוא ") || trimmed.contains(" היא ")
+        if (!hasThirdPerson && !isAsk) return trimmed
+
+        // Try fast Gemini comprehension rewrite first (2.5s cap)
+        val key = prefs.getPrimaryApiKey()
+        if (key.isNotBlank()) {
+            try {
+                val prompt = "המר את הטקסט הבא להודעה טבעית וקצרה בגוף שני (פנייה ישירה אל $targetName). לדוגמה: 'איפה הוא שבת' -> 'איפה אתה שבת?'. 'שאני בדרך' -> 'אני בדרך'. 'שיתקשר אליי' -> 'תוכל להתקשר אליי?'. החזר אך ורק את נוסח ההודעה הסופי בלי מירכאות ובלי הסברים.\nטקסט: $trimmed"
+                val contents = org.json.JSONArray().put(
+                    org.json.JSONObject()
+                        .put("role", "user")
+                        .put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))
+                )
+                val res = kotlinx.coroutines.withTimeoutOrNull(1200L) {
+                    apiClient.generateContent(
+                        apiKey = key,
+                        model = "gemini-2.5-flash",
+                        systemInstruction = "אתה מנסח הודעות קצרות וטבעיות בעברית מגוף שלישי לגוף שני.",
+                        contents = contents,
+                        tools = org.json.JSONArray(),
+                        disableThinking = true
+                    )
+                }
+                val rewritten = res?.getOrNull()?.text?.trim()?.trim('"', '״', ''').orEmpty()
+                if (rewritten.isNotBlank() && rewritten.length <= trimmed.length * 3 + 25) {
+                    return rewritten
+                }
+            } catch (_: Throwable) {}
+        }
+
+        // Fast deterministic Hebrew fallback
+        var s = trimmed
+        if (s.startsWith("שאני ")) s = s.removePrefix("ש")
+        if (s.startsWith("שאתה ")) s = s.removePrefix("ש")
+        if (s.startsWith("אם הוא ")) s = "אתה " + s.removePrefix("אם הוא ")
+        if (s.startsWith("אם היא ")) s = "את " + s.removePrefix("אם היא ")
+        s = s
+            .replace(" איפה הוא ", " איפה אתה ")
+            .replace(" איפה היא ", " איפה את ")
+            .replace(" מתי הוא ", " מתי אתה ")
+            .replace(" מתי היא ", " מתי את ")
+            .replace(" מה הוא ", " מה אתה ")
+            .replace(" מה היא ", " מה את ")
+            .replace(" שהוא ", " שאתה ")
+            .replace(" שהיא ", " שאת ")
+            .replace(" הוא ", " אתה ")
+            .replace(" היא ", " את ")
+        if (s.startsWith("הוא ")) s = "אתה " + s.removePrefix("הוא ")
+        if (s.startsWith("היא ")) s = "את " + s.removePrefix("היא ")
+        if (isAsk && !s.endsWith("?")) s = "$s?"
+        return s.trim()
     }
 
     suspend fun selfHealClick(goal: String, pkg: String): Boolean {

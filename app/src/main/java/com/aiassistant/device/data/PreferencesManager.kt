@@ -119,6 +119,18 @@ class PreferencesManager(context: Context) {
         get() = prefs.getBoolean("hotrod_theme", false)
         set(value) = prefs.edit().putBoolean("hotrod_theme", value).apply()
 
+    var savedHomeAddress: String
+        get() = prefs.getString("saved_home_address", "") ?: ""
+        set(value) = prefs.edit().putString("saved_home_address", value).apply()
+
+    var savedHomeLat: Double
+        get() = java.lang.Double.longBitsToDouble(prefs.getLong("saved_home_lat", java.lang.Double.doubleToRawLongBits(0.0)))
+        set(value) = prefs.edit().putLong("saved_home_lat", java.lang.Double.doubleToRawLongBits(value)).apply()
+
+    var savedHomeLon: Double
+        get() = java.lang.Double.longBitsToDouble(prefs.getLong("saved_home_lon", java.lang.Double.doubleToRawLongBits(0.0)))
+        set(value) = prefs.edit().putLong("saved_home_lon", java.lang.Double.doubleToRawLongBits(value)).apply()
+
     var liveVoiceName: String
         get() = prefs.getString("gemini_live_voice", "Enceladus") ?: "Enceladus"
         set(value) = prefs.edit().putString("gemini_live_voice", value.trim()).apply()

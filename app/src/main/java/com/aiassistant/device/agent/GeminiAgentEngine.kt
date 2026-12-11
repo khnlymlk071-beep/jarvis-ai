@@ -151,7 +151,7 @@ class GeminiAgentEngine(
                             val uiActionTools = setOf("launch_app", "screen_click_text", "screen_tap", "screen_type", "screen_swipe", "screen_scroll", "screen_press_back")
                             if (!r.json.has("error") && uiActionTools.contains(call.name)) {
                                 try {
-                                    kotlinx.coroutines.delay(350)
+                                    kotlinx.coroutines.delay(160)
                                     val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
                                     if (acc != null) {
                                         r.json.put("active_package", acc.getActivePackage())

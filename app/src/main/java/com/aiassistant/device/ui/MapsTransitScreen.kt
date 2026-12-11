@@ -154,10 +154,16 @@ fun MapsTransitScreen(
             userLat = loc.latitude
             userLon = loc.longitude
             gpsAccuracyMeters = loc.accuracy.toInt()
+            val provLabel = if (loc.provider == LocationManager.GPS_PROVIDER) "GPS" else "רשת"
+            locationSourceLabel = "📡 $provLabel (${loc.accuracy.toInt()}מ')"
         }
     }
 
     var hasGpsLock by remember { mutableStateOf(false) }
+    val prefs = remember { com.aiassistant.device.data.PreferencesManager(context) }
+    var locationSourceLabel by remember { mutableStateOf("מאמת מיקום...") }
+    var manualLocText by remember { mutableStateOf(prefs.savedHomeAddress) }
+    var showManualLocBar by remember { mutableStateOf(false) }
 
     @SuppressLint("MissingPermission")
     fun refreshLocation() {
@@ -239,29 +245,39 @@ fun MapsTransitScreen(
             ))
         }
         refreshLocation()
-        kotlinx.coroutines.delay(1500L)
-        if (!hasGpsLock) {
-            // Indoor fallback via IP geolocation so map never stays stuck at hardcoded Jerusalem
-            scope.launch(Dispatchers.IO) {
-                try {
-                    val body = mapHttpClient.newCall(Request.Builder().url("https://ipwho.is/").build()).execute().use { r ->
-                        if (r.isSuccessful) r.body?.string().orEmpty() else ""
-                    }
-                    val obj = JSONObject(body)
-                    if (obj.optBoolean("success", false)) {
-                        val ipLat = obj.optDouble("latitude", Double.NaN)
-                        val ipLon = obj.optDouble("longitude", Double.NaN)
-                        if (!ipLat.isNaN() && !ipLon.isNaN() && !hasGpsLock) {
-                            withContext(Dispatchers.Main) {
-                                myLat = ipLat
-                                myLon = ipLon
-                                userLat = ipLat
-                                userLon = ipLon
-                                gpsAccuracyMeters = 1500
+        kotlinx.coroutines.delay(1200L)
+        if (!hasGpsLock || (gpsAccuracyMeters ?: 9999) > 350) {
+            if (prefs.savedHomeLat != 0.0 && prefs.savedHomeLon != 0.0) {
+                myLat = prefs.savedHomeLat
+                myLon = prefs.savedHomeLon
+                userLat = prefs.savedHomeLat
+                userLon = prefs.savedHomeLon
+                gpsAccuracyMeters = 35
+                locationSourceLabel = "📍 מיקום שמור: ${prefs.savedHomeAddress}"
+            } else if (!hasGpsLock) {
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        val body = mapHttpClient.newCall(Request.Builder().url("https://ipwho.is/").build()).execute().use { r ->
+                            if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                        }
+                        val obj = JSONObject(body)
+                        if (obj.optBoolean("success", false)) {
+                            val ipLat = obj.optDouble("latitude", Double.NaN)
+                            val ipLon = obj.optDouble("longitude", Double.NaN)
+                            val city = obj.optString("city", "")
+                            if (!ipLat.isNaN() && !ipLon.isNaN() && !hasGpsLock) {
+                                withContext(Dispatchers.Main) {
+                                    myLat = ipLat
+                                    myLon = ipLon
+                                    userLat = ipLat
+                                    userLon = ipLon
+                                    gpsAccuracyMeters = 1500
+                                    locationSourceLabel = "🌐 מיקום IP ($city) — לחץ לקביעת כתובת"
+                                }
                             }
                         }
-                    }
-                } catch (_: Throwable) {}
+                    } catch (_: Throwable) {}
+                }
             }
         }
     }
@@ -320,6 +336,67 @@ fun MapsTransitScreen(
                     .fillMaxWidth()
                     .height(275.dp)
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth().background(Color(0xFF071226)).padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = locationSourceLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF00E5FF),
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalButton(
+                    onClick = { showManualLocBar = !showManualLocBar },
+                    modifier = Modifier.height(26.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text(if (showManualLocBar) "סגור" else "קבע מיקום", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (showManualLocBar) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF0A192F)).padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = manualLocText,
+                        onValueChange = { manualLocText = it },
+                        label = { Text("הכתובת שלי (עיר/רחוב)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = {
+                        val addr = manualLocText.trim()
+                        if (addr.isNotBlank()) {
+                            scope.launch(Dispatchers.IO) {
+                                val pt = geocodePlace(addr, userLat, userLon)
+                                withContext(Dispatchers.Main) {
+                                    if (pt != null) {
+                                        prefs.savedHomeAddress = addr
+                                        prefs.savedHomeLat = pt.first
+                                        prefs.savedHomeLon = pt.second
+                                        myLat = pt.first
+                                        myLon = pt.second
+                                        userLat = pt.first
+                                        userLon = pt.second
+                                        gpsAccuracyMeters = 25
+                                        locationSourceLabel = "📍 מיקום שמור: $addr"
+                                        showManualLocBar = false
+                                    } else {
+                                        locationSourceLabel = "⚠️ הכתובת '$addr' לא נמצאה"
+                                    }
+                                }
+                            }
+                        }
+                    }) {
+                        Text("שמור")
+                    }
+                }
+            }
 
             TabRow(selectedTabIndex = innerTab) {
                 Tab(
@@ -674,7 +751,7 @@ private fun NativeComposeMap(
         return (1.0 - kotlin.math.ln(kotlin.math.tan(rad) + 1.0 / kotlin.math.cos(rad)) / Math.PI) / 2.0 * (1 shl z)
     }
 
-    val layerTag = if (isSatellite) "sat" else "cyber"
+    val layerTag = if (isSatellite) "sat" else "wazeday"
     LaunchedEffect(centerLat, centerLon, zoom, isSatellite) {
         val cx = lon2x(centerLon, zoom).toInt()
         val cy = lat2y(centerLat, zoom).toInt()
@@ -703,7 +780,7 @@ private fun NativeComposeMap(
                         } else {
                             listOf(
                                 "https://mt1.google.com/vt/lyrs=m&hl=iw&x=$tx&y=$ty&z=$zoom",
-                                "https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png",
+                                "https://a.basemaps.cartocdn.com/rastertiles/voyager/$zoom/$tx/$ty.png",
                                 "https://tile.openstreetmap.org/$zoom/$tx/$ty.png"
                             )
                         }
@@ -747,8 +824,8 @@ private fun NativeComposeMap(
     Box(
         modifier = modifier
             .clipToBounds()
-            .background(Color(0xFF060E1F))
-            .border(1.dp, cyan.copy(alpha = 0.45f))
+            .background(Color(0xFFEDEBE6))
+            .border(1.dp, Color(0xFFB0BEC5))
             .pointerInput(zoom) {
                 detectDragGestures { change, dragAmount ->
                     change.consume()
@@ -789,7 +866,7 @@ private fun NativeComposeMap(
             val oy = h / 2f - (cy * tileSize).toFloat()
             val maxN = 1 shl zoom
 
-            val gridColor = Color(0xFF0D2342)
+            val gridColor = Color(0xFFDCD9D0)
             var gx = 0f
             while (gx < w) { drawLine(gridColor, Offset(gx, 0f), Offset(gx, h), 1f); gx += 52f }
             var gy = 0f
@@ -812,7 +889,7 @@ private fun NativeComposeMap(
                         image = img,
                         dstOffset = IntOffset(px, py),
                         dstSize = IntSize(tileSize.toInt() + 1, tileSize.toInt() + 1),
-                        colorFilter = if (isSatellite) null else cyberDarkFilter
+                        colorFilter = null
                     )
                 }
             }
@@ -832,10 +909,9 @@ private fun NativeComposeMap(
                         path.lineTo(rx, ry)
                     }
                 }
-                drawPath(shadowPath, Color(0x88000000), style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(path, Color(0xFF0055FF).copy(alpha = 0.55f), style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(path, cyan, style = Stroke(width = 7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(path, Color.White.copy(alpha = 0.75f), style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(shadowPath, Color(0x44000000), style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, Color(0xFF0D47A1), style = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, Color(0xFF2979FF), style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
 
             // Draw 3D destination beacon pin
@@ -862,39 +938,7 @@ private fun NativeComposeMap(
             drawCircle(Color.White, radius = 4.5f, center = Offset(ux, uy))
         }
 
-        // 3D horizon atmospheric depth fade
-        if (is3dMode) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xEE040914), Color(0x66040914), Color.Transparent)
-                        )
-                    )
-            )
-        }
 
-        // Tactical Corner Reticles overlay (God's Eye / Star Wars / Tron HUD)
-        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-            val bLen = 22f * density
-            val stW = 2.5f * density
-            val c = cyan.copy(alpha = 0.72f)
-            // Top-Left
-            drawLine(c, Offset(8f, 8f), Offset(8f + bLen, 8f), stW)
-            drawLine(c, Offset(8f, 8f), Offset(8f, 8f + bLen), stW)
-            // Top-Right
-            drawLine(c, Offset(size.width - 8f, 8f), Offset(size.width - 8f - bLen, 8f), stW)
-            drawLine(c, Offset(size.width - 8f, 8f), Offset(size.width - 8f, 8f + bLen), stW)
-            // Bottom-Left
-            drawLine(c, Offset(8f, size.height - 8f), Offset(8f + bLen, size.height - 8f), stW)
-            drawLine(c, Offset(8f, size.height - 8f), Offset(8f, size.height - 8f - bLen), stW)
-            // Bottom-Right
-            drawLine(c, Offset(size.width - 8f, size.height - 8f), Offset(size.width - 8f - bLen, size.height - 8f), stW)
-            drawLine(c, Offset(size.width - 8f, size.height - 8f), Offset(size.width - 8f, size.height - 8f - bLen), stW)
-        }
 
         // Live Turn-by-Turn Waze-Style HUD Banner
         if (!liveNavBanner.isNullOrBlank()) {
