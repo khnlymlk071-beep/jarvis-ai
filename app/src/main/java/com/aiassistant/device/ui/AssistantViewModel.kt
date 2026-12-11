@@ -27,6 +27,7 @@ import com.aiassistant.device.voice.VoiceManager
 import com.aiassistant.device.voice.VoiceProfileManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
