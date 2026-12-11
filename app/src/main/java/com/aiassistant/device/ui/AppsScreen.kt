@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -63,6 +64,7 @@ fun AppsScreen(
     onOpenMapsHub: () -> Unit,
     onOpenFileManager: () -> Unit,
     onOpenMusicPlayer: () -> Unit,
+    onOpenGodsEye: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -99,6 +101,29 @@ fun AppsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 0. God's Eye Tactical Command Card
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF0A2033)),
+                modifier = Modifier.fillMaxWidth().clickable { onOpenGodsEye() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Visibility, contentDescription = null, tint = androidx.compose.ui.graphics.Color(0xFF00E5FF))
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text("עין אלוהים • GOD'S EYE", style = MaterialTheme.typography.titleMedium, color = androidx.compose.ui.graphics.Color(0xFF00E5FF))
+                            Text("צלילת לוויין, מצלמת HUD, רדאר רשת/BT ותיק מודיעין", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    FilledTonalButton(onClick = onOpenGodsEye) { Text("הפעל") }
+                }
+            }
+
             // 1. Internal Zero-Ad Music Player Card
             Card(
                 shape = RoundedCornerShape(16.dp),

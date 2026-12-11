@@ -60,7 +60,7 @@ class VoiceProfileManager(
             for (i in 0 until read) energy += abs(buffer[i].toInt())
             val avgAmp = energy / read
             val chunkMs = (read * 1000L) / sampleRate
-            if (avgAmp > 200.0) {
+            if (avgAmp > 95.0) {
                 if (!speechStarted) {
                     speechStarted = true
                     for (pre in preRoll) { for (s in pre) collected.add(s) }
@@ -102,10 +102,13 @@ class VoiceProfileManager(
                 return it
             }
         }
-        var rec = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes)
+        val btActive = VoiceManager.isBluetoothHeadsetConnected(context)
+        val primarySource = if (btActive) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
+        if (btActive) VoiceManager.ensureMicReady(context)
+        var rec = AudioRecord(primarySource, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes)
         if (rec.state != AudioRecord.STATE_INITIALIZED) {
             try { rec.release() } catch (_: Throwable) {}
-            rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes)
+            rec = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes)
         }
         if (rec.state != AudioRecord.STATE_INITIALIZED) {
             try { rec.release() } catch (_: Throwable) {}

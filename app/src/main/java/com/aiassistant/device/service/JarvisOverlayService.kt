@@ -124,19 +124,23 @@ class QuickCommandReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val results = intent?.let { androidx.core.app.RemoteInput.getResultsFromIntent(it) }
         val cmd = results?.getCharSequence(KEY_QUICK_CMD)?.toString()?.trim().orEmpty()
-        // Re-post the exact same single notification to clear Android's RemoteInput spinner without duplicating or echoing user text
-        showPersistentQuickNotification(context)
-        if (cmd.isBlank()) return
+        if (cmd.isBlank()) {
+            showPersistentQuickNotification(context)
+            return
+        }
+        // Immediately clear RemoteInput spinner and show processing status on the single unified notification
+        showPersistentQuickNotification(context, "מבצע: $cmd")
 
         val activeVm = com.aiassistant.device.ui.AssistantViewModel.activeInstance?.get()
-        if (activeVm != null) {
+        if (activeVm != null && !activeVm.isRunning.value) {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 activeVm.sendMessage(cmd)
             }
+            showPersistentQuickNotification(context)
             return
         }
 
-        // App is closed in memory -> execute command directly in background using AgentEngine + VoiceManager!
+        // App is closed or busy -> execute command directly in background using AgentEngine + VoiceManager!
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -162,15 +166,23 @@ class QuickCommandReceiver : BroadcastReceiver() {
                     res.onSuccess { reply ->
                         val clean = reply.trim()
                         if (clean.isNotBlank()) {
+                            showPersistentQuickNotification(appCtx, clean.take(140))
                             val vm = VoiceManager(appCtx)
                             val done = kotlinx.coroutines.CompletableDeferred<Unit>()
                             vm.speak(clean, instantLocal = true) { done.complete(Unit) }
                             kotlinx.coroutines.withTimeoutOrNull(12_000L) { done.await() }
                             vm.release()
+                        } else {
+                            showPersistentQuickNotification(appCtx)
                         }
+                    }.onFailure {
+                        showPersistentQuickNotification(appCtx, "שגיאה בהרצת הפקודה")
                     }
+                } else {
+                    showPersistentQuickNotification(appCtx, "נדרש מפתח API בהגדרות")
                 }
             } catch (_: Throwable) {
+                showPersistentQuickNotification(context)
             } finally {
                 try { pending.finish() } catch (_: Throwable) {}
             }
@@ -178,21 +190,25 @@ class QuickCommandReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val CHANNEL_ID = "jarvis_quick_input_channel"
-        const val NOTIF_ID = 4205
+        const val ACTION_QUICK_CMD = "com.aiassistant.device.ACTION_QUICK_COMMAND"
+        const val CHANNEL_ID = JarvisBackgroundService.CHANNEL_ID
+        const val NOTIF_ID = JarvisBackgroundService.NOTIF_ID
         const val KEY_QUICK_CMD = "jarvis_quick_cmd"
 
         fun buildQuickReplyAction(context: Context): androidx.core.app.NotificationCompat.Action {
             val remoteInput = androidx.core.app.RemoteInput.Builder(KEY_QUICK_CMD)
                 .setLabel("הקלד פקודה או הודעה לג'רוויס...")
                 .build()
-            val replyIntent = Intent(context, QuickCommandReceiver::class.java)
+            val replyIntent = Intent(context, QuickCommandReceiver::class.java).apply {
+                action = ACTION_QUICK_CMD
+                setPackage(context.packageName)
+            }
             val flags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
             } else {
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT
             }
-            val replyPi = android.app.PendingIntent.getBroadcast(context, 4205, replyIntent, flags)
+            val replyPi = android.app.PendingIntent.getBroadcast(context, NOTIF_ID, replyIntent, flags)
             return androidx.core.app.NotificationCompat.Action.Builder(
                 android.R.drawable.ic_menu_edit,
                 "כתוב לג'רוויס",
@@ -200,13 +216,14 @@ class QuickCommandReceiver : BroadcastReceiver() {
             ).addRemoteInput(remoteInput).build()
         }
 
-        fun showPersistentQuickNotification(context: Context, statusText: String = "לחץ 'כתוב לג'רוויס' כדי להקליד מכל מסך בלי לפתוח את האפליקציה") {
+        fun showPersistentQuickNotification(context: Context, statusText: String = "מאזין ברקע — לחץ 'כתוב לג'רוויס' להקלדה מכל מסך") {
             try {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                nm.cancel(4205)
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                     val ch = android.app.NotificationChannel(
                         CHANNEL_ID,
-                        "J.A.R.V.I.S. שורת פקודה מהירה",
+                        "J.A.R.V.I.S. Always-On Service",
                         android.app.NotificationManager.IMPORTANCE_LOW
                     )
                     nm.createNotificationChannel(ch)
@@ -217,10 +234,10 @@ class QuickCommandReceiver : BroadcastReceiver() {
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                 )
                 val notif = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setContentTitle("J.A.R.V.I.S. • הקלדה מהירה")
+                    .setContentTitle("J.A.R.V.I.S. AI")
                     .setContentText(statusText)
                     .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(statusText))
-                    .setSmallIcon(android.R.drawable.ic_menu_edit)
+                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                     .setContentIntent(openPi)
                     .addAction(buildQuickReplyAction(context))
                     .setOngoing(true)

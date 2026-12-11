@@ -403,8 +403,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 180L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 150L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
             }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -413,9 +414,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     if (rmsdB > 4.5f) {
                         hasSpoken = true
                         rmsSilenceJob?.cancel()
-                    } else if (hasSpoken && rmsdB < 1.8f && (rmsSilenceJob == null || rmsSilenceJob?.isActive != true)) {
+                    } else if (hasSpoken && rmsdB < 1.5f && (rmsSilenceJob == null || rmsSilenceJob?.isActive != true)) {
                         rmsSilenceJob = viewModelScope.launch {
-                            delay(380)
+                            delay(1050)
                             if (!finalized && hasSpoken) {
                                 try { sr.stopListening() } catch (_: Throwable) {}
                             }
@@ -436,7 +437,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         _dictationText.value = partial
                         silenceJob?.cancel()
                         val wordCount = partial.split(rxWhitespace).count { it.isNotBlank() }
-                        val waitMs = if (wordCount >= 2) 450L else 850L
+                        val waitMs = if (wordCount >= 2) 950L else 1350L
                         silenceJob = viewModelScope.launch {
                             delay(waitMs)
                             if (!finalized && lastPartial.isNotBlank()) {
@@ -562,6 +563,16 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
         _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = trimmed)
         memoryManager.logDailyConversation("אדוני", trimmed)
+        val godsEyeMatch = Regex("^(?:פתח |הפעל |תפעיל )?עין אלוהים(?: על |: | )?(.*)$").find(trimmed)
+        if (godsEyeMatch != null) {
+            val geTarget = godsEyeMatch.groupValues[1].trim()
+            if (geTarget.isNotBlank()) godsEyeTarget.value = geTarget
+            requestedTab.value = 7
+            val geReply = if (geTarget.isNotBlank()) "עין אלוהים ננעלת על $geTarget, אדוני." else "עין אלוהים מופעלת, אדוני."
+            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = geReply)
+            if (prefs.autoSpeakResponses) voiceManager.speak(geReply, instantLocal = true)
+            return
+        }
         val fastReply = tryLocalInstantAction(trimmed)
         if (fastReply != null) {
             _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = fastReply)
@@ -591,6 +602,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val expandedInput = when (trimmed.trim()) {
             "פרוטוקול מסיבה" -> "הפעל פרוטוקול מסיבה (House Party): סרוק במקביל התראות דחופות, פגישות קרובות ביומן ובדיקת מערכת מלאה, והצג דוח מצב מבצעי קצר."
             "פרוטוקול סדר", "סדר לי את היום" -> "בצע פרוטוקול סדר בהשראת OS1: סרוק התראות שלא נקראו, בדוק משימות ויומן להיום, וסכם ב-3 נקודות מה חשוב לשמור ומה אפשר לנקות."
+            "פרוטוקול TARS", "מצב TARS" -> "הפעל פרוטוקול TARS (Interstellar): תן דוח מצב חד, ישיר וענייני עם נגיעת הומור יבש של 85% — בדוק סוללה, התראות אחרונות ולוח זמנים להיום."
+            "מצב עין אלוהים", "פרוטוקול עין אלוהים" -> "הפעל פרוטוקול God's Eye (Person of Interest / Minority Report): בצע סריקה מודיעינית מלאה של מיקום נוכחי, אפליקציה פעילה, 5 התראות אחרונות, מצב סוללה ורשת, והצג תמונת מצב מבצעית."
             else -> trimmed
         }
         val specialistHint = detectSpecialistAppContext(expandedInput)
@@ -1074,23 +1087,30 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 (twoWordsHint.isNotBlank() && acc.isChatHeaderMatching(twoWordsHint)) ||
                                 (firstWord.isNotBlank() && acc.isChatHeaderMatching(firstWord))
 
-                            // State 1: Already inside the target conversation -> type (no keyboard jump), click Send once, verify box cleared, then Freeform!
+                            // State 1: Already inside the target conversation -> type, verify text entered, click Send, poll until cleared!
                             if (hasBox && (headerMatches || (isGroupChatSend && targetName.isBlank()))) {
                                 acc.typeIntoFocusedOrEditable(msgBody, submitSearch = false, bottomOnly = true)
-                                kotlinx.coroutines.delay(45)
-                                if (!acc.clickBottomSendButton()) {
-                                    acc.tapNextToBottomBox()
-                                }
-                                kotlinx.coroutines.delay(150)
+                                kotlinx.coroutines.delay(40)
                                 if (!acc.isBottomBoxEmpty()) {
-                                    // Retry Send once if text is still sitting in the input box
                                     if (!acc.clickBottomSendButton()) {
                                         acc.tapNextToBottomBox()
                                     }
-                                    kotlinx.coroutines.delay(250)
+                                    for (wSend in 0 until 9) {
+                                        kotlinx.coroutines.delay(50)
+                                        if (acc.isBottomBoxEmpty()) break
+                                    }
+                                    if (!acc.isBottomBoxEmpty()) {
+                                        if (!acc.clickBottomSendButton()) {
+                                            acc.tapNextToBottomBox()
+                                        }
+                                        kotlinx.coroutines.delay(180)
+                                    }
+                                    sent = true
+                                    break
+                                } else {
+                                    kotlinx.coroutines.delay(60)
+                                    continue
                                 }
-                                        sent = true
-                                break
                             }
 
                             // State 2: Inside a DIFFERENT conversation -> go Back to chat list
@@ -1133,7 +1153,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 tappedContact = true
                             }
                             if (tappedContact) {
-                                kotlinx.coroutines.delay(45)
+                                for (wOpen in 0 until 12) {
+                                    kotlinx.coroutines.delay(50)
+                                    if (acc.hasBottomMessageBox()) break
+                                }
                                 continue
                             }
 
@@ -1159,11 +1182,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     !acc.clickNodeByText("New chat", skipEditable = false).has("error")
                                 if (searchClicked) {
                                     searched = true
-                                    kotlinx.coroutines.delay(80)
+                                    kotlinx.coroutines.delay(120)
                                     acc.typeIntoFocusedOrEditable(targetName, submitSearch = true)
-                                    kotlinx.coroutines.delay(220)
+                                    kotlinx.coroutines.delay(260)
                                     acc.clickContactResultBelowSearch(targetName)
-                                    kotlinx.coroutines.delay(90)
+                                    for (wRes in 0 until 10) {
+                                        kotlinx.coroutines.delay(50)
+                                        if (acc.hasBottomMessageBox()) break
+                                    }
                                     continue
                                 }
                             }
@@ -1175,7 +1201,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 kotlinx.coroutines.delay(100)
                             }
                         }
-                        if (!sent && acc.hasBottomMessageBox()) {
+                        val finalHeaderOk = (targetName.isNotBlank() && acc.isChatHeaderMatching(targetName)) ||
+                            (twoWordsHint.isNotBlank() && acc.isChatHeaderMatching(twoWordsHint)) ||
+                            (firstWord.isNotBlank() && acc.isChatHeaderMatching(firstWord)) ||
+                            (isGroupChatSend && targetName.isBlank())
+                        if (!sent && acc.hasBottomMessageBox() && finalHeaderOk) {
                             acc.typeIntoFocusedOrEditable(msgBody, submitSearch = false, bottomOnly = true)
                             kotlinx.coroutines.delay(140)
                             if (!acc.clickBottomSendButton()) acc.tapNextToBottomBox()
@@ -2245,6 +2275,25 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     val requestedTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+    val godsEyeTarget = MutableStateFlow("")
+
+    suspend fun analyzeImageWithGodsEye(base64Jpeg: String): String {
+        val key = prefs.getPrimaryApiKey()
+        if (key.isBlank()) return "נדרש מפתח Gemini API בהגדרות כדי לנתח תמונות."
+        val parts = org.json.JSONArray()
+            .put(org.json.JSONObject().put("text", "אתה מערכת עין אלוהים (God's Eye HUD). נתח את התמונה בעברית תמציתית: זהה אובייקטים, טקסטים/שלטים, רכבים או קווי אוטובוס, ותן הערכת מצב קצרה."))
+            .put(org.json.JSONObject().put("inlineData", org.json.JSONObject().put("mimeType", "image/jpeg").put("data", base64Jpeg)))
+        val contents = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("parts", parts))
+        val res = apiClient.generateContent(
+            apiKey = key,
+            model = prefs.modelName.ifBlank { "gemini-2.5-flash" },
+            systemInstruction = "ענה בעברית קצרה, מדויקת וטקטית.",
+            contents = contents,
+            tools = org.json.JSONArray(),
+            disableThinking = true
+        )
+        return res.getOrNull()?.text?.trim()?.takeIf { it.isNotBlank() } ?: "שגיאה בניתוח התמונה."
+    }
     private var departureAlertJob: kotlinx.coroutines.Job? = null
     private fun reportAsyncOutcome(success: Boolean, message: String, agentTag: String) {
         if (!success) {

@@ -55,6 +55,7 @@ class JarvisBackgroundService : Service() {
             acquire(60 * 60 * 1000L)
         }
         voiceManager = VoiceManager(this)
+        VoiceManager.ensureMicReady(this)
         startScreenOffLoop()
     }
 
@@ -206,11 +207,13 @@ class JarvisBackgroundService : Service() {
         val intent = Intent(this, MainActivity::class.java)
         val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("J.A.R.V.I.S. פעיל ברקע")
-            .setContentText("מאזין לפקודות קוליות — ניתן גם להקליד ישירות מכאן")
+            .setContentTitle("J.A.R.V.I.S. AI")
+            .setContentText("מאזין ברקע — לחץ 'כתוב לג'רוויס' להקלדה מכל מסך")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pi)
+            .addAction(QuickCommandReceiver.buildQuickReplyAction(this))
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .build()
     }
 

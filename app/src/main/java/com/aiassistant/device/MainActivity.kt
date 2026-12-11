@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.aiassistant.device.ui.AppsScreen
 import com.aiassistant.device.ui.FileManagerScreen
+import com.aiassistant.device.ui.GodsEyeScreen
 import com.aiassistant.device.ui.MapsTransitScreen
 import com.aiassistant.device.ui.MusicPlayerScreen
 import com.aiassistant.device.ui.AssistantViewModel
@@ -178,12 +179,13 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
         }
         when (selectedTab) {
             0 -> ChatScreen(viewModel = viewModel, modifier = modifier)
-            1 -> AppsScreen(viewModel = viewModel, onNavigateToChat = { selectedTab = 0 }, onOpenMapsHub = { selectedTab = 4 }, onOpenFileManager = { selectedTab = 5 }, onOpenMusicPlayer = { selectedTab = 6 }, modifier = modifier)
+            1 -> AppsScreen(viewModel = viewModel, onNavigateToChat = { selectedTab = 0 }, onOpenMapsHub = { selectedTab = 4 }, onOpenFileManager = { selectedTab = 5 }, onOpenMusicPlayer = { selectedTab = 6 }, onOpenGodsEye = { selectedTab = 7 }, modifier = modifier)
             2 -> PermissionsScreen(modifier = modifier)
             3 -> SettingsScreen(viewModel = viewModel, modifier = modifier)
             4 -> MapsTransitScreen(viewModel = viewModel, onBack = { selectedTab = 1 }, modifier = modifier)
             5 -> FileManagerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
             6 -> MusicPlayerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
+            7 -> GodsEyeScreen(viewModel = viewModel, onBack = { selectedTab = 1 }, modifier = modifier)
         }
     }
 }

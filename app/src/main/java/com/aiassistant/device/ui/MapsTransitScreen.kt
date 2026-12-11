@@ -124,9 +124,9 @@ fun MapsTransitScreen(
     var userLon by remember { mutableStateOf(35.2137) }
     var destPin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var routePolyline by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
-    var mapZoom by remember { mutableIntStateOf(15) }
+    var mapZoom by remember { mutableIntStateOf(19) }
     var is3dMode by remember { mutableStateOf(true) }
-    var isSatellite by remember { mutableStateOf(false) }
+    var isSatellite by remember { mutableStateOf(true) }
 
     var originText by remember { mutableStateOf("המיקום שלי") }
     var destText by remember { mutableStateOf("") }
@@ -286,7 +286,7 @@ fun MapsTransitScreen(
             myLat = userLat
             myLon = userLon
             is3dMode = true
-            mapZoom = 17
+            mapZoom = 19
             kotlinx.coroutines.delay(2500L)
         }
     }
@@ -330,7 +330,7 @@ fun MapsTransitScreen(
                     myLat = (myLat + dLat).coerceIn(-85.0, 85.0)
                     myLon = ((myLon + dLon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
                 },
-                onZoomChange = { dz -> mapZoom = (mapZoom + dz).coerceIn(4, 18) },
+                onZoomChange = { dz -> mapZoom = (mapZoom + dz).coerceIn(4, 19) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(275.dp)
@@ -1222,27 +1222,100 @@ private fun fetchNearbyStopsList(lat: Double, lon: Double): String {
         }
         if (!body.trim().startsWith("[")) return "לא התקבלו תחנות קרובות משרת התחבורה."
         val arr = JSONArray(body)
-        data class StopItem(val code: String, val name: String, val dist: Int)
+        data class StopItem(val id: Long, val code: String, val name: String, val dist: Int)
         val stops = mutableListOf<StopItem>()
         for (i in 0 until arr.length()) {
             val st = arr.getJSONObject(i)
+            val sId = st.optLong("id", -1L)
             val sLat = st.optDouble("lat", Double.NaN)
             val sLon = st.optDouble("lon", Double.NaN)
             val sCode = st.optString("code", "").trim()
             val sName = st.optString("name", "").trim()
-            if (!sLat.isNaN() && !sLon.isNaN() && sName.isNotBlank()) {
+            if (sId > 0 && !sLat.isNaN() && !sLon.isNaN() && sName.isNotBlank()) {
                 val d = haversineMeters(lat, lon, sLat, sLon)
-                stops.add(StopItem(sCode, sName, d))
+                stops.add(StopItem(sId, sCode, sName, d))
             }
         }
-        val closest = stops.sortedBy { it.dist }.distinctBy { it.code.ifBlank { it.name } }.take(5)
+        val closest = stops.sortedBy { it.dist }.distinctBy { it.code.ifBlank { it.name } }.take(3)
         if (closest.isEmpty()) return "לא נמצאו תחנות ברדיוס 800 מטר ממיקומך."
+
+        val sdfIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+        val sdfDate = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance()
+        val nowIso = sdfIso.format(cal.time)
+        val todayStr = sdfDate.format(cal.time)
+        val todayEndIso = "${todayStr}T23:59:59"
+        val nowMins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        cal.add(Calendar.DAY_OF_YEAR, 1)
+        val tomorrowStr = sdfDate.format(cal.time)
+        val tomorrowStartIso = "${tomorrowStr}T00:00:00"
+        val tomorrowEndIso = "${tomorrowStr}T23:59:59"
+
+        val rideRouteCache = HashMap<Long, String>()
+        fun resolveLineNumber(rideId: Long): String {
+            if (rideId <= 0) return "?"
+            rideRouteCache[rideId]?.let { return it }
+            return try {
+                val rBody = busHttpClient.newCall(Request.Builder().url("https://open-bus-stride-api.hasadna.org.il/gtfs_rides/get?id=$rideId").build()).execute().use { r ->
+                    if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                }
+                val routeId = if (rBody.trim().startsWith("{")) org.json.JSONObject(rBody).optLong("gtfs_route_id", -1L) else -1L
+                val line = if (routeId > 0) {
+                    val rtBody = busHttpClient.newCall(Request.Builder().url("https://open-bus-stride-api.hasadna.org.il/gtfs_routes/get?id=$routeId").build()).execute().use { r ->
+                        if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                    }
+                    if (rtBody.trim().startsWith("{")) org.json.JSONObject(rtBody).optString("route_short_name", "?").trim() else "?"
+                } else "?"
+                rideRouteCache[rideId] = line
+                line
+            } catch (_: Throwable) { "?" }
+        }
+
+        fun fetchArrivals(stopId: Long, fromIso: String, toIso: String): JSONArray {
+            val u = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_stop_id=$stopId&arrival_time_from=${URLEncoder.encode(fromIso, "UTF-8")}&arrival_time_to=${URLEncoder.encode(toIso, "UTF-8")}&order_by=arrival_time%20asc&limit=15"
+            val b = try {
+                busHttpClient.newCall(Request.Builder().url(u).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            } catch (_: Throwable) { "" }
+            return if (b.trim().startsWith("[")) JSONArray(b) else JSONArray()
+        }
+
         buildString {
-            appendLine("5 התחנות הקרובות למיקום ה-GPS שלך:")
+            appendLine("3 התחנות הקרובות למיקומך והאוטובוסים הבאים:")
             closest.forEachIndexed { idx, s ->
                 val walkMins = kotlin.math.max(1, kotlin.math.round(s.dist / 75.0).toInt())
-                val codeTxt = if (s.code.isNotBlank()) "מס' תחנה ${s.code}" else "ללא קוד"
-                appendLine("${idx + 1}. $codeTxt • ${s.name} (${s.dist} מ', ~${walkMins} דק' הליכה)")
+                val codeTxt = if (s.code.isNotBlank()) "מס' ${s.code}" else "ללא קוד"
+                appendLine()
+                appendLine("${idx + 1}. ${s.name} ($codeTxt • ${s.dist} מ', ~${walkMins} דק' הליכה)")
+                var arrivals = fetchArrivals(s.id, nowIso, todayEndIso)
+                var isTomorrow = false
+                if (arrivals.length() == 0) {
+                    arrivals = fetchArrivals(s.id, tomorrowStartIso, tomorrowEndIso)
+                    isTomorrow = true
+                }
+                if (arrivals.length() == 0) {
+                    appendLine("   • לא נמצאו נסיעות מתוכננות היום או מחר.")
+                } else {
+                    if (isTomorrow) appendLine("   (הסתיימו האוטובוסים להיום — הראשונים מחר):")
+                    var shown = 0
+                    val seenKeys = HashSet<String>()
+                    for (j in 0 until arrivals.length()) {
+                        if (shown >= 3) break
+                        val aObj = arrivals.getJSONObject(j)
+                        val arrTime = aObj.optString("arrival_time", "")
+                        val mins = parseIsoTimeMinutes(arrTime) ?: continue
+                        val rideId = aObj.optLong("gtfs_ride_id", -1L)
+                        val line = resolveLineNumber(rideId)
+                        val key = "$line@$mins"
+                        if (!seenKeys.add(key)) continue
+                        val hhmm = formatMinutesAsHhMm(mins)
+                        val etaTxt = if (isTomorrow) "מחר" else {
+                            val diff = kotlin.math.max(0, mins - nowMins)
+                            if (diff == 0) "מגיע עכשיו" else "בעוד $diff דק'"
+                        }
+                        appendLine("   • קו $line — $hhmm ($etaTxt)")
+                        shown++
+                    }
+                }
             }
         }.trim()
     } catch (_: Throwable) {

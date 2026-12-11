@@ -109,16 +109,47 @@ class VoiceManager(context: Context) {
         @Volatile
         var isSpeaking: Boolean = false
 
+        fun isBluetoothHeadsetConnected(context: Context): Boolean {
+            return try {
+                val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                am.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS).any {
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                            it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+                }
+            } catch (_: Throwable) { false }
+        }
+
         fun ensureMicReady(context: Context) {
             try {
                 val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    am.clearCommunicationDevice()
+                    val btMic = am.availableCommunicationDevices.firstOrNull {
+                        it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
+                    }
+                    if (btMic != null) {
+                        am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                        am.setCommunicationDevice(btMic)
+                        return
+                    } else {
+                        am.clearCommunicationDevice()
+                    }
+                } else {
+                    val hasBt = isBluetoothHeadsetConnected(context)
+                    if (hasBt) {
+                        am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                        @Suppress("DEPRECATION")
+                        am.startBluetoothSco()
+                        @Suppress("DEPRECATION")
+                        am.isBluetoothScoOn = true
+                        return
+                    }
+                    @Suppress("DEPRECATION")
+                    am.isBluetoothScoOn = false
+                    @Suppress("DEPRECATION")
+                    am.stopBluetoothSco()
                 }
-                @Suppress("DEPRECATION")
-                am.isBluetoothScoOn = false
-                @Suppress("DEPRECATION")
-                am.stopBluetoothSco()
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = false
                 if (am.mode != android.media.AudioManager.MODE_NORMAL) {
