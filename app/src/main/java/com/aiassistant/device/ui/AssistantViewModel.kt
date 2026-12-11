@@ -1194,8 +1194,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             reportAsyncOutcome(false, "⚠️ לא הצלחתי להשלים את השליחה ל$targetName (נעצר לפני השליחה הסופית). בדוק את המסך.", "GoogleChat")
                         }
                     }
-                } else {
-                    reportAsyncOutcome(false, "⚠️ שירות הנגישות כבוי — לא ניתן לשלוח אוטומטית ל$targetName.", "GoogleChat")
                 }
                 val retMatch = rxReturnTarget.find(q)
                 if (retMatch != null) {
