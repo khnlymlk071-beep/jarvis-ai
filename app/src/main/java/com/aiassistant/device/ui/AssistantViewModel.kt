@@ -999,13 +999,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             val firstWord = computedFirstWord.ifBlank { targetName }
             val twoWordsHint = computedTwoWords
             viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                val msgDeferred = kotlinx.coroutines.async { rewriteIndirectHebrewMessage(rawMsgBody, targetName, isAskPrefix) }
+                val msgDeferred = async { rewriteIndirectHebrewMessage(rawMsgBody, targetName, isAskPrefix) }
                 // Tier 1: 100% Silent HTTP Webhook (no UI switch at all)
                 val webhookUrl = if (targetName.isNotBlank()) prefs.findWebhookForContact(targetName) ?: if (firstWord.isNotBlank()) prefs.findWebhookForContact(firstWord) else null else null
                 if (webhookUrl != null) {
                     try {
                         val client = fastHttpClient
-                        val json = org.json.JSONObject().put("text", msgBody).toString()
+                        val json = org.json.JSONObject().put("text", msgDeferred.await()).toString()
                         val req = okhttp3.Request.Builder()
                             .url(webhookUrl)
                             .post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -1019,7 +1019,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 // Tier 2: Fast Notification RemoteInput reply when replying to an active notification
                 if (matchedReplyGroup != null && targetName.isNotBlank()) {
                     val notifRes = com.aiassistant.device.service.AssistantNotificationListenerService.replyToNotification(
-                        getApplication(), targetName, msgBody
+                        getApplication(), targetName, msgDeferred.await()
                     )
                     if (!notifRes.has("error")) return@launch
                 }
