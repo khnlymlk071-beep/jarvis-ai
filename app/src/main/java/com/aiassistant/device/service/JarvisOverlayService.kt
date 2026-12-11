@@ -122,7 +122,7 @@ class JarvisOverlayService : Service() {
 
 class QuickCommandReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        val results = androidx.core.app.RemoteInput.getResultsFromIntent(intent)
+        val results = intent?.let { androidx.core.app.RemoteInput.getResultsFromIntent(it) }
         val cmd = results?.getCharSequence(KEY_QUICK_CMD)?.toString()?.trim().orEmpty()
         if (cmd.isBlank()) {
             showPersistentQuickNotification(context)
