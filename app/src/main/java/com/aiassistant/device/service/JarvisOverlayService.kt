@@ -46,6 +46,9 @@ class JarvisOverlayService : Service() {
             setColor(Color.parseColor("#D9081424"))
             setStroke((1.2f * d).toInt().coerceAtLeast(1), Color.parseColor(strokeHex))
         }
+        fun makeTransparentBg(): GradientDrawable = GradientDrawable().apply {
+            setColor(Color.TRANSPARENT)
+        }
 
         rootContainer = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
@@ -63,7 +66,7 @@ class JarvisOverlayService : Service() {
             textSize = 11f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
-            background = makePillBg("#FF00E5FF")
+            background = makeTransparentBg()
             setPadding((9 * d).toInt(), (2 * d).toInt(), (9 * d).toInt(), (2 * d).toInt())
         }
 
@@ -77,7 +80,7 @@ class JarvisOverlayService : Service() {
             textSize = 11f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
-            background = makePillBg("#FF00E676")
+            background = makeTransparentBg()
             setPadding((9 * d).toInt(), (2 * d).toInt(), (9 * d).toInt(), (2 * d).toInt())
         }
 
@@ -91,7 +94,7 @@ class JarvisOverlayService : Service() {
             textSize = 11f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
-            background = makePillBg("#FF40C4FF")
+            background = makeTransparentBg()
             setPadding((9 * d).toInt(), (2 * d).toInt(), (9 * d).toInt(), (2 * d).toInt())
         }
 
@@ -262,6 +265,16 @@ class JarvisOverlayService : Service() {
         }
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra("open_input", false) == true && ::inputBar.isInitialized) {
+            inputBar.visibility = View.VISIBLE
+            overlayParams.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            try { windowManager.updateViewLayout(rootContainer, overlayParams) } catch (_: Throwable) {}
+            inputField.requestFocus()
+        }
+        return START_STICKY
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 }
 
@@ -271,6 +284,17 @@ class QuickCommandReceiver : BroadcastReceiver() {
             val appCtx = context.applicationContext
             val msg = com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(appCtx)
             showPersistentQuickNotification(appCtx, msg.take(90))
+            return
+        }
+        if (intent?.action == ACTION_QUICK_BOT_OPEN) {
+            val appCtx = context.applicationContext
+            if (android.provider.Settings.canDrawOverlays(appCtx)) {
+                try {
+                    appCtx.startService(Intent(appCtx, JarvisOverlayService::class.java).putExtra("open_input", true))
+                } catch (_: Throwable) {}
+            } else {
+                appCtx.startActivity(Intent(appCtx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             return
         }
         if (intent?.action == ACTION_QUICK_SHAZAM) {
@@ -374,6 +398,7 @@ class QuickCommandReceiver : BroadcastReceiver() {
         const val ACTION_QUICK_CMD = "com.aiassistant.device.ACTION_QUICK_COMMAND"
         const val ACTION_QUICK_MUSIC = "com.aiassistant.device.ACTION_QUICK_MUSIC"
         const val ACTION_QUICK_SHAZAM = "com.aiassistant.device.ACTION_QUICK_SHAZAM"
+        const val ACTION_QUICK_BOT_OPEN = "com.aiassistant.device.ACTION_QUICK_BOT_OPEN"
         const val CHANNEL_ID = JarvisBackgroundService.CHANNEL_ID
         const val NOTIF_ID = JarvisBackgroundService.NOTIF_ID
         const val KEY_QUICK_CMD = "jarvis_quick_cmd"
@@ -431,6 +456,38 @@ class QuickCommandReceiver : BroadcastReceiver() {
             ).build()
         }
 
+        fun buildQuickRemoteViews(context: Context): android.widget.RemoteViews {
+            val rv = android.widget.RemoteViews(context.packageName, com.aiassistant.device.R.layout.notif_quick_bar)
+            val botPi = android.app.PendingIntent.getBroadcast(
+                context, 4209,
+                Intent(context, QuickCommandReceiver::class.java).apply {
+                    action = ACTION_QUICK_BOT_OPEN
+                    setPackage(context.packageName)
+                },
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val musicPi = android.app.PendingIntent.getBroadcast(
+                context, 4207,
+                Intent(context, QuickCommandReceiver::class.java).apply {
+                    action = ACTION_QUICK_MUSIC
+                    setPackage(context.packageName)
+                },
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val shazamPi = android.app.PendingIntent.getBroadcast(
+                context, 4208,
+                Intent(context, QuickCommandReceiver::class.java).apply {
+                    action = ACTION_QUICK_SHAZAM
+                    setPackage(context.packageName)
+                },
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            rv.setOnClickPendingIntent(com.aiassistant.device.R.id.btn_quick_bot, botPi)
+            rv.setOnClickPendingIntent(com.aiassistant.device.R.id.btn_quick_music, musicPi)
+            rv.setOnClickPendingIntent(com.aiassistant.device.R.id.btn_quick_shazam, shazamPi)
+            return rv
+        }
+
         fun showPersistentQuickNotification(context: Context, statusText: String = "") {
             try {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
@@ -448,13 +505,12 @@ class QuickCommandReceiver : BroadcastReceiver() {
                     context, 4206, openIntent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                 )
+                val rv = buildQuickRemoteViews(context)
                 val builder = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setContentTitle("J.A.R.V.I.S.")
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setCustomContentView(rv)
+                    .setCustomBigContentView(rv)
                     .setContentIntent(openPi)
-                    .addAction(buildQuickReplyAction(context))
-                    .addAction(buildQuickMusicAction(context))
-                    .addAction(buildQuickShazamAction(context))
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
                 if (statusText.isNotBlank()) {

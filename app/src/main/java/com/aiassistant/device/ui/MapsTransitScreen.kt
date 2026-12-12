@@ -382,7 +382,7 @@ fun MapsTransitScreen(
                 onZoomChange = { dz -> mapZoom = (mapZoom + dz).coerceIn(4, 19) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(275.dp)
+                    .height(380.dp)
             )
 
             Row(

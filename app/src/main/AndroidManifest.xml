@@ -62,7 +62,8 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.AndroidAIAssistant"
-        android:requestLegacyExternalStorage="true">
+        android:requestLegacyExternalStorage="true"
+        android:allowAudioPlaybackCapture="true">
 
         <activity
             android:name=".MainActivity"

@@ -203,9 +203,15 @@ object InternalMusicPlayer {
                 android.media.session.MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
             )
             setMediaButtonReceiver(mbPi)
+            setPlaybackToLocal(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
             setCallback(object : android.media.session.MediaSession.Callback() {
-                override fun onPlay() { resume(appCtx) }
-                override fun onPause() { pause(appCtx) }
+                override fun onPlay() { handleMediaKey(appCtx, android.view.KeyEvent.KEYCODE_MEDIA_PLAY) }
+                override fun onPause() { handleMediaKey(appCtx, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE) }
                 override fun onStop() { stop(appCtx) }
                 override fun onSkipToNext() { next(appCtx) }
                 override fun onSkipToPrevious() { previous(appCtx) }
@@ -217,35 +223,7 @@ object InternalMusicPlayer {
                         mediaButtonIntent.getParcelableExtra(android.content.Intent.EXTRA_KEY_EVENT)
                     } ?: return super.onMediaButtonEvent(mediaButtonIntent)
                     if (ev.action != android.view.KeyEvent.ACTION_DOWN) return true
-                    when (ev.keyCode) {
-                        android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { next(appCtx); return true }
-                        android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { previous(appCtx); return true }
-                        android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> { resume(appCtx); return true }
-                        android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { pause(appCtx); return true }
-                        android.view.KeyEvent.KEYCODE_MEDIA_STOP -> { stop(appCtx); return true }
-                        android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                        android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
-                            val now = System.currentTimeMillis()
-                            if (now - lastHeadsetTapMs < 420L) {
-                                headsetTapCount++
-                            } else {
-                                headsetTapCount = 1
-                            }
-                            lastHeadsetTapMs = now
-                            headsetRunnable?.let { headsetHandler.removeCallbacks(it) }
-                            val r = Runnable {
-                                when (headsetTapCount) {
-                                    1 -> if (isPlayingNow) pause(appCtx) else resume(appCtx)
-                                    2 -> next(appCtx)
-                                    else -> previous(appCtx)
-                                }
-                                headsetTapCount = 0
-                            }
-                            headsetRunnable = r
-                            headsetHandler.postDelayed(r, 340L)
-                            return true
-                        }
-                    }
+                    if (handleMediaKey(appCtx, ev.keyCode)) return true
                     return super.onMediaButtonEvent(mediaButtonIntent)
                 }
             }, android.os.Handler(android.os.Looper.getMainLooper()))
@@ -258,13 +236,13 @@ object InternalMusicPlayer {
         when (keyCode) {
             android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { next(appCtx); return true }
             android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { previous(appCtx); return true }
-            android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> { resume(appCtx); return true }
-            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { pause(appCtx); return true }
             android.view.KeyEvent.KEYCODE_MEDIA_STOP -> { stop(appCtx); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
                 val now = System.currentTimeMillis()
-                if (now - lastHeadsetTapMs < 450L) headsetTapCount++ else headsetTapCount = 1
+                if (now - lastHeadsetTapMs < 580L) headsetTapCount++ else headsetTapCount = 1
                 lastHeadsetTapMs = now
                 headsetRunnable?.let { headsetHandler.removeCallbacks(it) }
                 val r = Runnable {
@@ -276,7 +254,7 @@ object InternalMusicPlayer {
                     headsetTapCount = 0
                 }
                 headsetRunnable = r
-                headsetHandler.postDelayed(r, 360L)
+                headsetHandler.postDelayed(r, 480L)
                 return true
             }
         }

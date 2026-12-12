@@ -225,6 +225,8 @@ fun GodsEyeScreen(
     var lastSpokenAlertKey by remember { mutableStateOf("") }
     var isScanningSats by remember { mutableStateOf(false) }
     var satTrackResult by remember { mutableStateOf("לחץ לסריקת לוויינים חיים (Starlink, תחנת החלל ISS, Tiangong) מעל ישראל.") }
+    var isScanningLan by remember { mutableStateOf(false) }
+    var lanThreatResult by remember { mutableStateOf("לחץ לסריקת כל המכשירים ומצלמות ה-RTSP ברשת ה-Wi-Fi שלך + רעידות אדמה ומזג אוויר טקטי.") }
 
     val inf = rememberInfiniteTransition(label = "hud")
     val sweepAngle by inf.animateFloat(
@@ -372,6 +374,16 @@ fun GodsEyeScreen(
             val res = withContext(Dispatchers.IO) { fetchLiveSatellitesIntel(lat, lon) }
             satTrackResult = res
             isScanningSats = false
+        }
+    }
+
+    fun runLanAndThreatScan() {
+        scope.launch {
+            isScanningLan = true
+            lanThreatResult = "סורק מכשירים ופורטים ברשת ה-Wi-Fi + נתוני סייסמוגרף ומזג אוויר..."
+            val res = withContext(Dispatchers.IO) { fetchLanAndGlobalThreats(context, lat, lon) }
+            lanThreatResult = res
+            isScanningLan = false
         }
     }
 
@@ -550,6 +562,7 @@ fun GodsEyeScreen(
                 Tab(selected = modeTab == 5, onClick = { modeTab = 5 }, text = { Text("מצלמות חיות") }, icon = { Icon(Icons.Default.Videocam, null) })
                 Tab(selected = modeTab == 6, onClick = { modeTab = 6 }, text = { Text("צבע אדום") }, icon = { Icon(Icons.Default.Warning, null, tint = Color(0xFFFF5252)) })
                 Tab(selected = modeTab == 7, onClick = { modeTab = 7 }, text = { Text("לוויינים חי") }, icon = { Icon(Icons.Default.SatelliteAlt, null) })
+                Tab(selected = modeTab == 8, onClick = { modeTab = 8 }, text = { Text("רשת + סייסמי") }, icon = { Icon(Icons.Default.Wifi, null) })
             }
 
             when (modeTab) {
@@ -992,6 +1005,25 @@ fun GodsEyeScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(satTrackResult, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+                    }
+                }
+                8 -> {
+                    Button(
+                        onClick = { runLanAndThreatScan() },
+                        enabled = !isScanningLan,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = neonGreen, contentColor = Color(0xFF041420))
+                    ) {
+                        Icon(Icons.Default.Wifi, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isScanningLan) "סורק רשת ומצלמות LAN..." else "סרוק Wi-Fi (מכשירים/מצלמות) + רעידות אדמה")
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(lanThreatResult, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
                     }
                 }
             }
@@ -1637,5 +1669,77 @@ private fun fetchLiveSatellitesIntel(lat: Double, lon: Double): String {
     } catch (_: Throwable) {}
 
     if (sb.lines().size <= 2) sb.appendLine("לא הצלחתי להתחבר ל-CelesTrak כרגע.")
+    return sb.toString().trim()
+}
+
+
+private fun fetchLanAndGlobalThreats(context: Context, lat: Double, lon: Double): String {
+    val sb = StringBuilder()
+    sb.appendLine("=== סריקת עומק: רשת LAN + סייסמוגרף + אקלים טקטי ===")
+    // 1. Local Subnet Probe (detect active hosts & open camera/web ports)
+    try {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+        @Suppress("DEPRECATION")
+        val ipInt = wm.connectionInfo?.ipAddress ?: 0
+        if (ipInt != 0) {
+            val prefix = "${ipInt and 0xff}.${(ipInt shr 8) and 0xff}.${(ipInt shr 16) and 0xff}"
+            sb.appendLine("\n[מכשירים פעילים ברשת $prefix.x]")
+            val foundHosts = mutableListOf<String>()
+            val portsToCheck = listOf(80 to "HTTP", 443 to "HTTPS", 554 to "RTSP-Cam", 5555 to "ADB", 22 to "SSH")
+            for (host in 1..40) {
+                val ip = "$prefix.$host"
+                val openPorts = mutableListOf<String>()
+                for ((port, label) in portsToCheck) {
+                    try {
+                        java.net.Socket().use { sock ->
+                            sock.connect(java.net.InetSocketAddress(ip, port), 55)
+                            openPorts.add("$port($label)")
+                        }
+                    } catch (_: Throwable) {}
+                }
+                if (openPorts.isNotEmpty()) {
+                    foundHosts.add("• $ip -> ${openPorts.joinToString(", ")}")
+                }
+            }
+            if (foundHosts.isEmpty()) sb.appendLine("• לא זוהו פורטים פתוחים בטווח .1-.40")
+            else foundHosts.forEach { sb.appendLine(it) }
+        }
+    } catch (_: Throwable) {}
+
+    // 2. USGS Live Earthquakes
+    try {
+        val eqReq = okhttp3.Request.Builder()
+            .url("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson")
+            .header("User-Agent", "JarvisAndroidHUD/61")
+            .build()
+        val eqRaw = godEyeHttp.newCall(eqReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        if (eqRaw.startsWith("{")) {
+            val feats = org.json.JSONObject(eqRaw).optJSONArray("features")
+            if (feats != null && feats.length() > 0) {
+                sb.appendLine("\n[רעידות אדמה עולמיות (M2.5+ ב-24 שעות)]")
+                for (i in 0 until minOf(5, feats.length())) {
+                    val props = feats.getJSONObject(i).optJSONObject("properties") ?: continue
+                    val mag = props.optDouble("mag", 0.0)
+                    val place = props.optString("place", "")
+                    sb.appendLine("• M${String.format("%.1f", mag)} — $place")
+                }
+            }
+        }
+    } catch (_: Throwable) {}
+
+    // 3. Open-Meteo Tactical Weather & Wind
+    try {
+        val wUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,wind_speed_10m,wind_direction_10m,surface_pressure"
+        val wReq = okhttp3.Request.Builder().url(wUrl).build()
+        val wRaw = godEyeHttp.newCall(wReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        if (wRaw.startsWith("{")) {
+            val cur = org.json.JSONObject(wRaw).optJSONObject("current")
+            if (cur != null) {
+                sb.appendLine("\n[אקלים טקטי במיקום]")
+                sb.appendLine("• טמפ׳: ${cur.optDouble("temperature_2m")}°C | רוח: ${cur.optDouble("wind_speed_10m")} קמ״ש (${cur.optInt("wind_direction_10m")}°) | לחץ: ${cur.optDouble("surface_pressure")} hPa")
+            }
+        }
+    } catch (_: Throwable) {}
+
     return sb.toString().trim()
 }
