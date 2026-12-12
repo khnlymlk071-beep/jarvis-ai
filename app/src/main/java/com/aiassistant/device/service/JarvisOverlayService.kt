@@ -183,7 +183,7 @@ class JarvisOverlayService : Service() {
                             val api = com.aiassistant.device.agent.GeminiApiClient()
                             val reg = com.aiassistant.device.agent.ToolRegistry(applicationContext, prefs, api, mem)
                             val eng = com.aiassistant.device.agent.GeminiAgentEngine(api, reg, mem, prefs)
-                            val res = eng.runTurn(cmd, key, prefs.modelName.ifBlank { "gemini-2.5-flash" }, prefs.systemPrompt, 12, false, { _, _, _, _ -> }, { true })
+                            val res = eng.runTurn(cmd, key, prefs.modelName.ifBlank { "gemini-2.5-flash" }, prefs.systemPrompt, false, 12, { _, _, _, _ -> }, { true })
                             res.onSuccess { reply ->
                                 if (reply.isNotBlank()) VoiceManager(applicationContext).speak(reply.trim(), instantLocal = true)
                             }
