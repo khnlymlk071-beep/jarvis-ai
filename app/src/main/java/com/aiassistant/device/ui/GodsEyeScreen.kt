@@ -1090,7 +1090,7 @@ private suspend fun scanLocalNetworkAndBluetooth(context: Context): Pair<List<Ra
         val f = File("/proc/net/arp")
         if (f.exists() && f.canRead()) {
             f.readLines().drop(1).mapNotNull { line ->
-                val cols = line.trim().split(Regex("\s+"))
+                val cols = line.trim().split(Regex("\\s+"))
                 if (cols.size >= 4) cols[0] to cols[3] else null
             }.toMap()
         } else emptyMap()

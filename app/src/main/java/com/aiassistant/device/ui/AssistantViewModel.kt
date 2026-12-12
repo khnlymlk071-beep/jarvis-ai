@@ -819,7 +819,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (_: Throwable) {}
             return "פרוטוקול לילה הופעל, אדוני. המדיה הושתקה וישיבת הסוכנים מוכנה ל-22:00."
         }
-        val inAppNavMatch = Regex("^(?:נווט|סע|ניווט|קח אותי|איך מגיעים|מיקום בוויז|וויז|פתח וויז|תפעיל וויז)(?:\s+(?:ל|אל|עד|ב))?\s*(.*)$").find(input.trim())
+        val inAppNavMatch = Regex("^(?:נווט|סע|ניווט|קח אותי|איך מגיעים|מיקום בוויז|וויז|פתח וויז|תפעיל וויז)(?:\\s+(?:ל|אל|עד|ב))?\\s*(.*)$").find(input.trim())
         if (inAppNavMatch != null && !q.contains("חיצוני")) {
             val navDest = inAppNavMatch.groupValues[1].trim()
             if (navDest.isNotBlank()) navDestRequest.value = navDest
@@ -2355,8 +2355,8 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
         )
         val raw = res.getOrNull()?.text?.trim().orEmpty()
         if (raw.isBlank()) return Triple("לא הצלחתי לזהות את השיר. נסה להקליט שוב קרוב יותר לרמקול.", "", "")
-        val sm = Regex("SONG:\s*(.+)").find(raw)
-        val ym = Regex("YT_URL:\s*(https?://\S+)").find(raw)
+        val sm = Regex("SONG:\\s*(.+)").find(raw)
+        val ym = Regex("YT_URL:\\s*(https?://\\S+)").find(raw)
         val song = sm?.groupValues?.get(1)?.trim().orEmpty()
         val ytUrl = ym?.groupValues?.get(1)?.trim().orEmpty()
         val clean = raw.replace(Regex("SONG:.*"), "").replace(Regex("YT_URL:.*"), "").trim()
@@ -2386,7 +2386,7 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
         )
         val raw = res.getOrNull()?.text?.trim().orEmpty()
         if (raw.isBlank()) return Triple("לא התקבל מידע מהרשת עבור '$query'.", null, null)
-        val cm = Regex("COORDS:\s*([-+]?\d+\.\d+)\s*,\s*([-+]?\d+\.\d+)").find(raw)
+        val cm = Regex("COORDS:\\s*([-+]?\\d+\\.\\d+)\\s*,\\s*([-+]?\\d+\\.\\d+)").find(raw)
         val rLat = cm?.groupValues?.get(1)?.toDoubleOrNull()
         val rLon = cm?.groupValues?.get(2)?.toDoubleOrNull()
         val clean = raw.replace(Regex("COORDS:.*"), "").trim()
@@ -2411,7 +2411,7 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
             )
         }
         val raw = res.getOrNull()?.text?.trim()?.takeIf { it.isNotBlank() } ?: return "שגיאה בניתוח התמונה."
-        val termMatch = Regex("SEARCH_TERM:\s*(.+)").find(raw)
+        val termMatch = Regex("SEARCH_TERM:\\s*(.+)").find(raw)
         val term = termMatch?.groupValues?.get(1)?.trim().orEmpty()
         val cleanVision = raw.replace(Regex("SEARCH_TERM:.*"), "").trim()
         if (term.isNotBlank() && !term.equals("NONE", ignoreCase = true) && term.length >= 2) {
@@ -2444,7 +2444,7 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
         }
         val raw = res.getOrNull()?.text?.trim().orEmpty()
         return raw.lines().mapNotNull { line ->
-            val m = Regex("CAM:\s*(.+?)\s*\|\s*(https?://\S+)").find(line)
+            val m = Regex("CAM:\\s*(.+?)\\s*\\|\\s*(https?://\\S+)").find(line)
             if (m != null) m.groupValues[1].trim() to m.groupValues[2].trim().trimEnd('.', ',', ')') else null
         }
     }
@@ -2500,7 +2500,7 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
 
     private suspend fun rewriteIndirectHebrewMessage(rawBody: String, targetName: String, isAsk: Boolean): String {
         val trimmed = rawBody.trim()
-        val hasThirdPerson = Regex("(^|\s)(הוא|היא|הם|הן|שלו|שלה|איתו|איתה|אליו|אליה|לו|לה|שית|שיק|שיב|שאני)(?=\s|[?.!,]|$)").containsMatchIn(trimmed) ||
+        val hasThirdPerson = Regex("(^|\\s)(הוא|היא|הם|הן|שלו|שלה|איתו|איתה|אליו|אליה|לו|לה|שית|שיק|שיב|שאני)(?=\\s|[?.!,]|$)").containsMatchIn(trimmed) ||
             trimmed.startsWith("שאני ") || (trimmed.startsWith("ש") && isAsk)
         if (!hasThirdPerson && !isAsk) return trimmed
 
@@ -2538,18 +2538,18 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
         if (s.startsWith("אם הוא ")) s = "אתה " + s.removePrefix("אם הוא ")
         if (s.startsWith("אם היא ")) s = "את " + s.removePrefix("אם היא ")
         s = s
-            .replace(Regex("(^|\s)שהוא(?=\s|[?.!,]|$)"), "$1שאתה")
-            .replace(Regex("(^|\s)שהיא(?=\s|[?.!,]|$)"), "$1שאת")
-            .replace(Regex("(^|\s)הוא(?=\s|[?.!,]|$)"), "$1אתה")
-            .replace(Regex("(^|\s)היא(?=\s|[?.!,]|$)"), "$1את")
-            .replace(Regex("(^|\s)שלו(?=\s|[?.!,]|$)"), "$1שלך")
-            .replace(Regex("(^|\s)שלה(?=\s|[?.!,]|$)"), "$1שלך")
-            .replace(Regex("(^|\s)איתו(?=\s|[?.!,]|$)"), "$1איתך")
-            .replace(Regex("(^|\s)איתה(?=\s|[?.!,]|$)"), "$1איתך")
-            .replace(Regex("(^|\s)אליו(?=\s|[?.!,]|$)"), "$1אליך")
-            .replace(Regex("(^|\s)אליה(?=\s|[?.!,]|$)"), "$1אלייך")
-            .replace(Regex("(^|\s)לו(?=\s|[?.!,]|$)"), "$1לך")
-            .replace(Regex("(^|\s)לה(?=\s|[?.!,]|$)"), "$1לך")
+            .replace(Regex("(^|\\s)שהוא(?=\\s|[?.!,]|$)"), "$1שאתה")
+            .replace(Regex("(^|\\s)שהיא(?=\\s|[?.!,]|$)"), "$1שאת")
+            .replace(Regex("(^|\\s)הוא(?=\\s|[?.!,]|$)"), "$1אתה")
+            .replace(Regex("(^|\\s)היא(?=\\s|[?.!,]|$)"), "$1את")
+            .replace(Regex("(^|\\s)שלו(?=\\s|[?.!,]|$)"), "$1שלך")
+            .replace(Regex("(^|\\s)שלה(?=\\s|[?.!,]|$)"), "$1שלך")
+            .replace(Regex("(^|\\s)איתו(?=\\s|[?.!,]|$)"), "$1איתך")
+            .replace(Regex("(^|\\s)איתה(?=\\s|[?.!,]|$)"), "$1איתך")
+            .replace(Regex("(^|\\s)אליו(?=\\s|[?.!,]|$)"), "$1אליך")
+            .replace(Regex("(^|\\s)אליה(?=\\s|[?.!,]|$)"), "$1אלייך")
+            .replace(Regex("(^|\\s)לו(?=\\s|[?.!,]|$)"), "$1לך")
+            .replace(Regex("(^|\\s)לה(?=\\s|[?.!,]|$)"), "$1לך")
         if (isAsk && !s.endsWith("?")) s = "$s?"
         return s.trim()
     }

@@ -285,7 +285,7 @@ class QuickCommandReceiver : BroadcastReceiver() {
                     vm.release()
                     return@launch
                 }
-                val openMatch = Regex("^(?:פתח|תפתח|הפעל)\s+(.+)$").find(cmd)
+                val openMatch = Regex("^(?:פתח|תפתח|הפעל)\\s+(.+)$").find(cmd)
                 if (openMatch != null) {
                     val appTarget = openMatch.groupValues[1].trim()
                     val launcher = com.aiassistant.device.tools.AppLauncherTool(appCtx)
