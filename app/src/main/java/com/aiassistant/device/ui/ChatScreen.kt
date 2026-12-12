@@ -418,7 +418,14 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
                     }
                 }
             },
-            actions = {}
+            actions = {
+                Text(
+                    "v52",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(end = 12.dp)
+                )
+            }
         )
 
         Row(

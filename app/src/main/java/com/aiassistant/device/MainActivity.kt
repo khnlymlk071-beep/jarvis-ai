@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -32,6 +34,7 @@ import com.aiassistant.device.ui.FileManagerScreen
 import com.aiassistant.device.ui.GodsEyeScreen
 import com.aiassistant.device.ui.MapsTransitScreen
 import com.aiassistant.device.ui.MusicPlayerScreen
+import com.aiassistant.device.ui.ShazamScreen
 import com.aiassistant.device.ui.AssistantViewModel
 import com.aiassistant.device.ui.ChatScreen
 import com.aiassistant.device.ui.PermissionsScreen
@@ -154,6 +157,12 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
                     label = { Text("אפליקציות") }
                 )
                 NavigationBarItem(
+                    selected = selectedTab == 8,
+                    onClick = { selectedTab = 8 },
+                    icon = { Icon(Icons.Default.GraphicEq, contentDescription = "שזם") },
+                    label = { Text("שזם") }
+                )
+                NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.Security, contentDescription = "הרשאות") },
@@ -186,6 +195,7 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
             5 -> FileManagerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
             6 -> MusicPlayerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
             7 -> GodsEyeScreen(viewModel = viewModel, onBack = { selectedTab = 1 }, modifier = modifier)
+            8 -> ShazamScreen(viewModel = viewModel, modifier = modifier)
         }
     }
 }

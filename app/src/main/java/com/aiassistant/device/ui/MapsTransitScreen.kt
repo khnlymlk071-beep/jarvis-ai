@@ -124,9 +124,9 @@ fun MapsTransitScreen(
     var userLon by remember { mutableStateOf(35.2137) }
     var destPin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var routePolyline by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
-    var mapZoom by remember { mutableIntStateOf(19) }
+    var mapZoom by remember { mutableIntStateOf(18) }
     var is3dMode by remember { mutableStateOf(true) }
-    var isSatellite by remember { mutableStateOf(true) }
+    var isSatellite by remember { mutableStateOf(false) }
 
     var originText by remember { mutableStateOf("המיקום שלי") }
     var destText by remember { mutableStateOf("") }
@@ -145,6 +145,15 @@ fun MapsTransitScreen(
 
     var gpsAccuracyMeters by remember { mutableStateOf<Int?>(null) }
     var hasGpsLock by remember { mutableStateOf(false) }
+    var activeLocationListener by remember { mutableStateOf<android.location.LocationListener?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            try {
+                val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                activeLocationListener?.let { lm.removeUpdates(it) }
+            } catch (_: Throwable) {}
+        }
+    }
     val prefs = remember { com.aiassistant.device.data.PreferencesManager(context) }
     var locationSourceLabel by remember { mutableStateOf("מאמת מיקום...") }
     var manualLocText by remember { mutableStateOf(prefs.savedHomeAddress) }
@@ -212,18 +221,22 @@ fun MapsTransitScreen(
                 override fun onLocationChanged(loc: android.location.Location) {
                     hasGpsLock = true
                     applyBestLocation(loc)
-                    if (loc.accuracy <= 25f) {
+                    if (loc.accuracy <= 35f) {
                         try { lm.removeUpdates(this) } catch (_: Throwable) {}
                     }
                 }
             }
+            activeLocationListener = listener
             for (p in allProviders.take(3)) {
                 if (try { lm.isProviderEnabled(p) } catch (_: Throwable) { false }) {
                     try {
-                        lm.requestLocationUpdates(p, 1000L, 1f, listener, android.os.Looper.getMainLooper())
+                        lm.requestLocationUpdates(p, 1500L, 5f, listener, android.os.Looper.getMainLooper())
                     } catch (_: Throwable) {}
                 }
             }
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try { lm.removeUpdates(listener) } catch (_: Throwable) {}
+            }, 6000L)
         } catch (_: Throwable) {}
     }
 
@@ -231,6 +244,31 @@ fun MapsTransitScreen(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
     ) {
         refreshLocation()
+    }
+
+    val pendingNavDest by viewModel.navDestRequest.collectAsState()
+    LaunchedEffect(pendingNavDest) {
+        if (pendingNavDest.isNotBlank()) {
+            val target = pendingNavDest
+            viewModel.navDestRequest.value = ""
+            subTab = 0
+            destText = target
+            routeResult = "מחשב מסלול וויז מובנה אל $target..."
+            val res = withContext(Dispatchers.IO) {
+                computeNavigationRoute(originText, target, userLat, userLon, isWalking = false, arrivalTimeText)
+            }
+            routeResult = res.summary
+            navSteps = res.steps
+            if (res.polyline.isNotEmpty()) {
+                routePolyline = res.polyline
+                destPin = res.end
+                mapZoom = estimateZoom(res.start, res.end)
+                isLiveNav = true
+                if (res.steps.isNotEmpty()) {
+                    viewModel.voiceManager.speak(res.steps.first(), instantLocal = true)
+                }
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -321,7 +359,7 @@ fun MapsTransitScreen(
                 zoom = mapZoom,
                 destPin = destPin,
                 routePoints = routePolyline,
-                liveNavBanner = if (isLiveNav) (navSteps.firstOrNull() ?: "ניווט חי פעיל — עקוב אחר המסלול") else null,
+                liveNavBanner = navSteps.firstOrNull() ?: if (isLiveNav) "ניווט חי פעיל — עקוב אחר המסלול" else null,
                 is3dMode = is3dMode,
                 isSatellite = isSatellite,
                 onToggle3d = { is3dMode = !is3dMode },
@@ -524,7 +562,29 @@ fun MapsTransitScreen(
                         shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                     ) {
-                        Text(routeResult, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium)
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(routeResult, style = MaterialTheme.typography.bodyMedium)
+                            if (routePolyline.isNotEmpty()) {
+                                var etaTarget by remember { mutableStateOf("") }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = etaTarget,
+                                        onValueChange = { etaTarget = it },
+                                        placeholder = { Text("שם לשיתוף הגעה (ETA)...") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledTonalButton(onClick = {
+                                        if (etaTarget.isNotBlank()) {
+                                            val firstLine = routeResult.lines().firstOrNull().orEmpty()
+                                            viewModel.sendMessage("שלח הודעה ל${etaTarget.trim()} שאני בדרך ל${destText.ifBlank { "יעד" }} ($firstLine)")
+                                        }
+                                    }) {
+                                        Text("שתף הגעה")
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else if (innerTab == 1) {
                     OutlinedTextField(
@@ -773,12 +833,13 @@ private fun NativeComposeMap(
                     jobs.add(async {
                         val urls = if (isSatellite) {
                             listOf(
-                                "https://mt1.google.com/vt/lyrs=y&hl=iw&x=$tx&y=$ty&z=$zoom",
-                                "https://mt1.google.com/vt/lyrs=s&hl=iw&x=$tx&y=$ty&z=$zoom"
+                                "https://mt1.google.com/vt/lyrs=y&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom",
+                                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$zoom/$ty/$tx",
+                                "https://mt1.google.com/vt/lyrs=s&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom"
                             )
                         } else {
                             listOf(
-                                "https://mt1.google.com/vt/lyrs=m&hl=iw&x=$tx&y=$ty&z=$zoom",
+                                "https://mt1.google.com/vt/lyrs=m&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom",
                                 "https://a.basemaps.cartocdn.com/rastertiles/voyager/$zoom/$tx/$ty.png",
                                 "https://tile.openstreetmap.org/$zoom/$tx/$ty.png"
                             )

@@ -35,6 +35,7 @@ class VoiceManager(context: Context) {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var pendingTtsSpeech: Pair<String, (() -> Unit)?>? = null
     private var mediaPlayer: MediaPlayer? = null
     private var onSpeakDoneCallback: (() -> Unit)? = null
 
@@ -47,6 +48,12 @@ class VoiceManager(context: Context) {
                     tts?.language = Locale.UK
                 }
                 selectBestMaleVoice()
+                tts?.setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
                 tts?.setPitch(prefs.voicePitch)
                 tts?.setSpeechRate(1.14f)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -60,6 +67,10 @@ class VoiceManager(context: Context) {
                     }
                 })
                 ttsReady = true
+                pendingTtsSpeech?.let { (pTxt, pDone) ->
+                    pendingTtsSpeech = null
+                    speakWithAndroidTts(pTxt, pDone)
+                }
             }
         }
     }
@@ -212,7 +223,7 @@ class VoiceManager(context: Context) {
                         if (second != null) {
                             withContext(Dispatchers.Main) { playMp3File(second) { wrappedDone() } }
                         } else {
-                            withContext(Dispatchers.Main) { wrappedDone() }
+                            withContext(Dispatchers.Main) { speakWithAndroidTts(restText, wrappedDone) }
                         }
                     } else {
                         withContext(Dispatchers.Main) { speakWithAndroidTts(text, wrappedDone) }
@@ -386,7 +397,7 @@ class VoiceManager(context: Context) {
             }
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "jarvis_utterance")
         } else {
-            onDone?.invoke()
+            pendingTtsSpeech = text to onDone
         }
     }
 
@@ -417,52 +428,65 @@ class VoiceManager(context: Context) {
     fun routeToExternalSpeaker(forceSpeaker: Boolean = false) {
         try {
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            }
+            @Suppress("DEPRECATION")
+            am.isBluetoothScoOn = false
+            @Suppress("DEPRECATION")
+            am.stopBluetoothSco()
             if (am.mode != android.media.AudioManager.MODE_NORMAL) {
                 am.mode = android.media.AudioManager.MODE_NORMAL
             }
-            @Suppress("DEPRECATION")
-            val hasBtOrWired = am.isBluetoothA2dpOn || am.isWiredHeadsetOn
-            if (forceSpeaker) {
+            val btConnected = isBluetoothHeadsetConnected(appContext)
+            if (forceSpeaker || !btConnected) {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    val speaker = am.availableCommunicationDevices.firstOrNull {
+                    val spk = am.availableCommunicationDevices.firstOrNull {
                         it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                     }
-                    if (speaker != null) {
-                        am.setCommunicationDevice(speaker)
+                    if (spk != null) {
+                        am.setCommunicationDevice(spk)
                     }
                 }
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = true
-            } else if (!hasBtOrWired) {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    am.clearCommunicationDevice()
-                }
+            } else {
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = false
             }
+            val curVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            if (curVol <= 1 && maxVol > 2) {
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (maxVol * 0.75).toInt(), 0)
+            }
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(
+                null,
+                android.media.AudioManager.STREAM_MUSIC,
+                android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            )
         } catch (_: Throwable) {}
     }
 
     private fun playMp3File(file: File, onDone: () -> Unit) {
-        routeToExternalSpeaker()
-        mediaPlayer?.release()
-        mediaPlayer = MediaPlayer().apply {
-            setAudioAttributes(
-                android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            setDataSource(file.absolutePath)
-            setOnCompletionListener {
-                onDone()
+        try {
+            routeToExternalSpeaker()
+            mediaPlayer?.release()
+            mediaPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(file.absolutePath)
+                setOnCompletionListener { onDone() }
+                setOnErrorListener { _, _, _ -> onDone(); true }
+                prepare()
+                start()
             }
-            setOnErrorListener { _, _, _ ->
-                onDone()
-                true
-            }
-            prepare()
-            start()
+        } catch (_: Throwable) {
+            onDone()
         }
     }
 

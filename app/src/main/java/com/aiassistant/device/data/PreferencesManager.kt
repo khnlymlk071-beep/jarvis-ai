@@ -70,6 +70,10 @@ class PreferencesManager(context: Context) {
         get() = prefs.getString("target_link_site", "לולאות") ?: "לולאות"
         set(value) = prefs.edit().putString("target_link_site", value.trim()).apply()
 
+    var godsEyeWatchlist: String
+        get() = prefs.getString("gods_eye_watchlist", "") ?: ""
+        set(value) = prefs.edit().putString("gods_eye_watchlist", value.trim()).apply()
+
     fun findWebhookForContact(name: String): String? {
         val target = name.trim().lowercase()
         if (target.isBlank() || chatWebhooks.isBlank()) return null

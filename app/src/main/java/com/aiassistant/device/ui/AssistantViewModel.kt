@@ -563,6 +563,55 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
         _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = trimmed)
         memoryManager.logDailyConversation("אדוני", trimmed)
+        if (trimmed.contains("מה יש לי על המסך") || trimmed.contains("מה על המסך") || trimmed.contains("נתח מסך") || trimmed.contains("קרא מסך")) {
+            val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+            val dump = acc?.dumpScreenTree()?.toString().orEmpty()
+            val pkg = acc?.getActivePackage().orEmpty()
+            if (dump.isBlank()) {
+                val err = "לא הצלחתי לקרוא את המסך כרגע — ודא ששירות הנגישות מופעל בהגדרות."
+                _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = err)
+                if (prefs.autoSpeakResponses) voiceManager.speak(err, instantLocal = true)
+                return
+            }
+            _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = trimmed)
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val key = prefs.getPrimaryApiKey()
+                val summary = if (key.isNotBlank()) {
+                    val prompt = "סכם בעברית תמציתית (2-3 משפטים) מה מוצג כרגע על המסך של המשתמש באפליקציה '$pkg' והצע פעולה הבאה הגיונית:\n${dump.take(3500)}"
+                    val contents = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt))))
+                    apiClient.generateContent(key, "gemini-2.5-flash", "ענה בעברית קצרה וברורה.", contents, org.json.JSONArray(), true)
+                        .getOrNull()?.text?.trim().orEmpty().ifBlank { "המסך של $pkg נקרא." }
+                } else "האפליקציה הפעילה היא $pkg (לסיכום מלא נדרש מפתח API)."
+                _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = summary)
+                if (prefs.autoSpeakResponses) voiceManager.speak(summary.take(220), instantLocal = true)
+            }
+            return
+        }
+        if (trimmed.contains("מצב אולטרון") || trimmed.contains("פרוטוקול אולטרון")) {
+            val bm = getApplication<Application>().getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+            val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            val btOn = com.aiassistant.device.voice.VoiceManager.isBluetoothHeadsetConnected(getApplication())
+            val accOn = com.aiassistant.device.service.AssistantAccessibilityService.instance != null
+            val rep = "פרוטוקול אולטרון פעיל: סוללה ${pct}%${if (pct < 15) " (אזהרה: סוללה נמוכה!)" else ""}, נגישות ${if (accOn) "פעילה" else "כבויה"}, אוזניית BT ${if (btOn) "מחוברת" else "מנותקת"}. הגנה מפני קישורים חשודים פעילה."
+            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = rep)
+            if (prefs.autoSpeakResponses) voiceManager.speak(rep, instantLocal = true)
+            return
+        }
+        if (trimmed.contains("מצב פריידי") || trimmed.contains("פרוטוקול פריידי")) {
+            val btOn = com.aiassistant.device.voice.VoiceManager.isBluetoothHeadsetConnected(getApplication())
+            val rep = if (btOn) "מצב F.R.I.D.A.Y. פעיל: אוזנייה מחוברת — אקריא לך אוטומטית הודעות נכנסות." else "מצב F.R.I.D.A.Y. מוכן: חבר אוזניית Bluetooth כדי שאקריא הודעות אוטומטית בלי לגעת במסך."
+            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = rep)
+            if (prefs.autoSpeakResponses) voiceManager.speak(rep, instantLocal = true)
+            return
+        }
+        if (trimmed == "שזם" || trimmed.contains("זהה שיר") || trimmed.contains("איזה שיר") || trimmed.contains("מה זה השיר") || trimmed.contains("מה השיר הזה") || trimmed.contains("פתח שזם")) {
+            shazamAutoStart.value = true
+            requestedTab.value = 8
+            val szReply = "שזם מופעל — מאזין לשיר, אדוני."
+            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = szReply)
+            if (prefs.autoSpeakResponses) voiceManager.speak(szReply, instantLocal = true)
+            return
+        }
         val godsEyeMatch = Regex("^(?:פתח |הפעל |תפעיל )?עין אלוהים(?: על |: | )?(.*)$").find(trimmed)
         if (godsEyeMatch != null) {
             val geTarget = godsEyeMatch.groupValues[1].trim()
@@ -769,6 +818,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0)
             } catch (_: Throwable) {}
             return "פרוטוקול לילה הופעל, אדוני. המדיה הושתקה וישיבת הסוכנים מוכנה ל-22:00."
+        }
+        val inAppNavMatch = Regex("^(?:נווט|סע|ניווט|קח אותי|איך מגיעים|מיקום בוויז|וויז|פתח וויז|תפעיל וויז)(?:\s+(?:ל|אל|עד|ב))?\s*(.*)$").find(input.trim())
+        if (inAppNavMatch != null && !q.contains("חיצוני")) {
+            val navDest = inAppNavMatch.groupValues[1].trim()
+            if (navDest.isNotBlank()) navDestRequest.value = navDest
+            requestedTab.value = 4
+            return if (navDest.isNotBlank()) "מפעיל ניווט מובנה אל $navDest, אדוני." else "פותח את מערכת הניווט המובנית, אדוני."
         }
         if (q.contains("פרוטוקול נסיעה")) {
             requestedTab.value = 4
@@ -1056,9 +1112,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                             acc.dumpScreenTree().toString().length > 80) {
                             break
                         }
-                        kotlinx.coroutines.delay(40)
+                        kotlinx.coroutines.delay(25)
                     }
-                    kotlinx.coroutines.delay(80)
+                    kotlinx.coroutines.delay(25)
 
                     if (isTikTokSend) {
                         kotlinx.coroutines.delay(180)
@@ -1095,8 +1151,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                     if (!acc.clickBottomSendButton()) {
                                         acc.tapNextToBottomBox()
                                     }
-                                    for (wSend in 0 until 9) {
-                                        kotlinx.coroutines.delay(50)
+                                    for (wSend in 0 until 12) {
+                                        kotlinx.coroutines.delay(30)
                                         if (acc.isBottomBoxEmpty()) break
                                     }
                                     if (!acc.isBottomBoxEmpty()) {
@@ -1153,8 +1209,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                                 tappedContact = true
                             }
                             if (tappedContact) {
-                                for (wOpen in 0 until 12) {
-                                    kotlinx.coroutines.delay(50)
+                                for (wOpen in 0 until 15) {
+                                    kotlinx.coroutines.delay(30)
                                     if (acc.hasBottomMessageBox()) break
                                 }
                                 continue
@@ -2276,23 +2332,121 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     val requestedTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     val godsEyeTarget = MutableStateFlow("")
+    val navDestRequest = MutableStateFlow("")
+    val shazamAutoStart = MutableStateFlow(false)
+
+    suspend fun identifySongWithShazam(wavBase64: String): Triple<String, String, String> {
+        val key = prefs.getPrimaryApiKey()
+        if (key.isBlank()) return Triple("נדרש מפתח Gemini API בהגדרות כדי לזהות שירים.", "", "")
+        val parts = org.json.JSONArray()
+            .put(org.json.JSONObject().put("text", "האזן לקטע האודיו הזה בסגנון Shazam (זיהוי שירים). זהה במדויק את שם השיר, הזמר/אמן, וחפש בגוגל את הקישור הרשמי שלו ביוטיוב (YouTube). החזר בעברית תשובה קצרה וברורה, ובסוף הוסף שתי שורות בדיוק בפורמט:
+SONG: שם השיר - שם הזמר
+YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיוב מדויק)"))
+            .put(org.json.JSONObject().put("inlineData", org.json.JSONObject().put("mimeType", "audio/wav").put("data", wavBase64)))
+        val contents = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("parts", parts))
+        val searchTool = org.json.JSONArray().put(org.json.JSONObject().put("google_search", org.json.JSONObject()))
+        val res = apiClient.generateContent(
+            apiKey = key,
+            model = "gemini-2.5-flash",
+            systemInstruction = "אתה תחליף Shazam מתקדם המזהה שירים מאודיו ומאתר מיד את השיר ביוטיוב.",
+            contents = contents,
+            tools = searchTool,
+            disableThinking = true
+        )
+        val raw = res.getOrNull()?.text?.trim().orEmpty()
+        if (raw.isBlank()) return Triple("לא הצלחתי לזהות את השיר. נסה להקליט שוב קרוב יותר לרמקול.", "", "")
+        val sm = Regex("SONG:\s*(.+)").find(raw)
+        val ym = Regex("YT_URL:\s*(https?://\S+)").find(raw)
+        val song = sm?.groupValues?.get(1)?.trim().orEmpty()
+        val ytUrl = ym?.groupValues?.get(1)?.trim().orEmpty()
+        val clean = raw.replace(Regex("SONG:.*"), "").replace(Regex("YT_URL:.*"), "").trim()
+        return Triple(clean.ifBlank { song }, song, ytUrl)
+    }
+
+    suspend fun fetchGodsEyeWebIntel(query: String): Triple<String, Double?, Double?> {
+        val key = prefs.getPrimaryApiKey()
+        if (key.isBlank()) return Triple("נדרש מפתח Gemini API בהגדרות כדי לשלוף מודיעין רשת חי.", null, null)
+        val prompt = "אתה מערכת 'עין אלוהים' (God's Eye). המשתמש חיפש: '$query'. " +
+            "חפש ברשת והחזר מידע מלא ומעודכן בעברית: " +
+            "אם זה מקום/מסעדה/עסק: כתובת מדויקת, שעות פתיחה, טלפון, כשרות (אם רלוונטי), חוות דעת/דירוג, ואם יש מצלמת רשת/שידור חי ציבורי מהאזור ציין קישור. " +
+            "אם זה שם של אדם/דמות: סכם פרטים ציבוריים רלוונטיים. " +
+            "בסוף התשובה הוסף שורה בפורמט: COORDS: lat, lon (רק אם ידועות קואורדינטות מדויקות)."
+        val contents = org.json.JSONArray().put(
+            org.json.JSONObject().put("role", "user")
+                .put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))
+        )
+        val searchTool = org.json.JSONArray().put(org.json.JSONObject().put("google_search", org.json.JSONObject()))
+        val res = apiClient.generateContent(
+            apiKey = key,
+            model = "gemini-2.5-flash",
+            systemInstruction = "אתה סוכן מודיעין 'עין אלוהים'. השתמש בחיפוש גוגל להבאת מידע חי, מדויק ועדכני בעברית.",
+            contents = contents,
+            tools = searchTool,
+            disableThinking = true
+        )
+        val raw = res.getOrNull()?.text?.trim().orEmpty()
+        if (raw.isBlank()) return Triple("לא התקבל מידע מהרשת עבור '$query'.", null, null)
+        val cm = Regex("COORDS:\s*([-+]?\d+\.\d+)\s*,\s*([-+]?\d+\.\d+)").find(raw)
+        val rLat = cm?.groupValues?.get(1)?.toDoubleOrNull()
+        val rLon = cm?.groupValues?.get(2)?.toDoubleOrNull()
+        val clean = raw.replace(Regex("COORDS:.*"), "").trim()
+        return Triple(clean, rLat, rLon)
+    }
 
     suspend fun analyzeImageWithGodsEye(base64Jpeg: String): String {
         val key = prefs.getPrimaryApiKey()
         if (key.isBlank()) return "נדרש מפתח Gemini API בהגדרות כדי לנתח תמונות."
         val parts = org.json.JSONArray()
-            .put(org.json.JSONObject().put("text", "אתה מערכת עין אלוהים (God's Eye HUD). נתח את התמונה בעברית תמציתית: זהה אובייקטים, טקסטים/שלטים, רכבים או קווי אוטובוס, ותן הערכת מצב קצרה."))
+            .put(org.json.JSONObject().put("text", "אתה מערכת עין אלוהים (God's Eye TARGET LOCK HUD). נתח את התמונה בעברית תמציתית: זהה אובייקטים, טקסטים/שלטים, מספרי רישוי רכב, לוגואים, עסקים או קווי אוטובוס, ותן הערכת מצב קצרה. אם יש שלט חנות/מסעדה/מותג/מקום שניתן לחפש ברשת, הוסף בשורה האחרונה: SEARCH_TERM: <השם>, אחרת SEARCH_TERM: NONE."))
             .put(org.json.JSONObject().put("inlineData", org.json.JSONObject().put("mimeType", "image/jpeg").put("data", base64Jpeg)))
         val contents = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("parts", parts))
-        val res = apiClient.generateContent(
-            apiKey = key,
-            model = prefs.modelName.ifBlank { "gemini-2.5-flash" },
-            systemInstruction = "ענה בעברית קצרה, מדויקת וטקטית.",
-            contents = contents,
-            tools = org.json.JSONArray(),
-            disableThinking = true
+        val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            apiClient.generateContent(
+                apiKey = key,
+                model = prefs.modelName.ifBlank { "gemini-2.5-flash" },
+                systemInstruction = "ענה בעברית קצרה, מדויקת וטקטית.",
+                contents = contents,
+                tools = org.json.JSONArray(),
+                disableThinking = true
+            )
+        }
+        val raw = res.getOrNull()?.text?.trim()?.takeIf { it.isNotBlank() } ?: return "שגיאה בניתוח התמונה."
+        val termMatch = Regex("SEARCH_TERM:\s*(.+)").find(raw)
+        val term = termMatch?.groupValues?.get(1)?.trim().orEmpty()
+        val cleanVision = raw.replace(Regex("SEARCH_TERM:.*"), "").trim()
+        if (term.isNotBlank() && !term.equals("NONE", ignoreCase = true) && term.length >= 2) {
+            val (webIntel, _, _) = fetchGodsEyeWebIntel(term)
+            return "$cleanVision\n\n--- מודיעין רשת אוטומטי ($term) ---\n$webIntel"
+        }
+        return cleanVision
+    }
+
+    suspend fun fetchPublicLiveCams(query: String): List<Pair<String, String>> {
+        val key = prefs.getPrimaryApiKey()
+        if (key.isBlank()) return emptyList()
+        val q = query.ifBlank { "תל אביב איילון ירושלים" }
+        val prompt = "מצא קישורים אמיתיים וציבוריים למצלמות רשת חיות, מצלמות תנועה, מצלמות חופים או שידורים חיים ביוטיוב עבור: '$q'. " +
+            "החזר עד 5 שורות בלבד בפורמט מדויק: CAM: <שם המצלמה בעברית> | <https://...>"
+        val contents = org.json.JSONArray().put(
+            org.json.JSONObject().put("role", "user")
+                .put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))
         )
-        return res.getOrNull()?.text?.trim()?.takeIf { it.isNotBlank() } ?: "שגיאה בניתוח התמונה."
+        val searchTool = org.json.JSONArray().put(org.json.JSONObject().put("google_search", org.json.JSONObject()))
+        val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            apiClient.generateContent(
+                apiKey = key,
+                model = "gemini-2.5-flash",
+                systemInstruction = "החזר רק קישורי מצלמות ציבוריות אמיתיים שמצאת בחיפוש גוגל בפורמט CAM: title | url.",
+                contents = contents,
+                tools = searchTool,
+                disableThinking = true
+            )
+        }
+        val raw = res.getOrNull()?.text?.trim().orEmpty()
+        return raw.lines().mapNotNull { line ->
+            val m = Regex("CAM:\s*(.+?)\s*\|\s*(https?://\S+)").find(line)
+            if (m != null) m.groupValues[1].trim() to m.groupValues[2].trim().trimEnd('.', ',', ')') else null
+        }
     }
     private var departureAlertJob: kotlinx.coroutines.Job? = null
     private fun reportAsyncOutcome(success: Boolean, message: String, agentTag: String) {
@@ -2346,22 +2500,21 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     private suspend fun rewriteIndirectHebrewMessage(rawBody: String, targetName: String, isAsk: Boolean): String {
         val trimmed = rawBody.trim()
-        val hasThirdPerson = Regex("\\b(הוא|היא|הם|הן|שיא|שיה|שית|שת|שיק|שתק|שיב|שתב|שאני)\\b").containsMatchIn(trimmed) ||
-            trimmed.startsWith("שאני ") || (trimmed.startsWith("ש") && isAsk) ||
-            trimmed.contains(" הוא ") || trimmed.contains(" היא ")
+        val hasThirdPerson = Regex("(^|\s)(הוא|היא|הם|הן|שלו|שלה|איתו|איתה|אליו|אליה|לו|לה|שית|שיק|שיב|שאני)(?=\s|[?.!,]|$)").containsMatchIn(trimmed) ||
+            trimmed.startsWith("שאני ") || (trimmed.startsWith("ש") && isAsk)
         if (!hasThirdPerson && !isAsk) return trimmed
 
-        // Try fast Gemini comprehension rewrite first (2.5s cap)
+        // Try fast Gemini comprehension rewrite first (1.8s cap, runs in parallel with app launch)
         val key = prefs.getPrimaryApiKey()
         if (key.isNotBlank()) {
             try {
-                val prompt = "המר את הטקסט הבא להודעה טבעית וקצרה בגוף שני (פנייה ישירה אל $targetName). לדוגמה: 'איפה הוא שבת' -> 'איפה אתה שבת?'. 'שאני בדרך' -> 'אני בדרך'. 'שיתקשר אליי' -> 'תוכל להתקשר אליי?'. החזר אך ורק את נוסח ההודעה הסופי בלי מירכאות ובלי הסברים.\nטקסט: $trimmed"
+                val prompt = "המר את הטקסט הבא להודעה טבעית וקצרה בגוף שני (פנייה ישירה אל $targetName). לדוגמאות: 'איפה הוא שבת' -> 'איפה אתה שבת?'. 'בן כמה הוא' -> 'בן כמה אתה?'. 'שאני בדרך' -> 'אני בדרך'. 'שיתקשר אליי' -> 'תוכל להתקשר אליי?'. החזר אך ורק את נוסח ההודעה הסופי בלי מירכאות ובלי הסברים.\nטקסט: $trimmed"
                 val contents = org.json.JSONArray().put(
                     org.json.JSONObject()
                         .put("role", "user")
                         .put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))
                 )
-                val res = kotlinx.coroutines.withTimeoutOrNull(1200L) {
+                val res = kotlinx.coroutines.withTimeoutOrNull(1800L) {
                     apiClient.generateContent(
                         apiKey = key,
                         model = "gemini-2.5-flash",
@@ -2378,25 +2531,25 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (_: Throwable) {}
         }
 
-        // Fast deterministic Hebrew fallback
+        // Comprehensive deterministic Hebrew 3rd-person -> 2nd-person fallback
         var s = trimmed
         if (s.startsWith("שאני ")) s = s.removePrefix("ש")
         if (s.startsWith("שאתה ")) s = s.removePrefix("ש")
         if (s.startsWith("אם הוא ")) s = "אתה " + s.removePrefix("אם הוא ")
         if (s.startsWith("אם היא ")) s = "את " + s.removePrefix("אם היא ")
         s = s
-            .replace(" איפה הוא ", " איפה אתה ")
-            .replace(" איפה היא ", " איפה את ")
-            .replace(" מתי הוא ", " מתי אתה ")
-            .replace(" מתי היא ", " מתי את ")
-            .replace(" מה הוא ", " מה אתה ")
-            .replace(" מה היא ", " מה את ")
-            .replace(" שהוא ", " שאתה ")
-            .replace(" שהיא ", " שאת ")
-            .replace(" הוא ", " אתה ")
-            .replace(" היא ", " את ")
-        if (s.startsWith("הוא ")) s = "אתה " + s.removePrefix("הוא ")
-        if (s.startsWith("היא ")) s = "את " + s.removePrefix("היא ")
+            .replace(Regex("(^|\s)שהוא(?=\s|[?.!,]|$)"), "$1שאתה")
+            .replace(Regex("(^|\s)שהיא(?=\s|[?.!,]|$)"), "$1שאת")
+            .replace(Regex("(^|\s)הוא(?=\s|[?.!,]|$)"), "$1אתה")
+            .replace(Regex("(^|\s)היא(?=\s|[?.!,]|$)"), "$1את")
+            .replace(Regex("(^|\s)שלו(?=\s|[?.!,]|$)"), "$1שלך")
+            .replace(Regex("(^|\s)שלה(?=\s|[?.!,]|$)"), "$1שלך")
+            .replace(Regex("(^|\s)איתו(?=\s|[?.!,]|$)"), "$1איתך")
+            .replace(Regex("(^|\s)איתה(?=\s|[?.!,]|$)"), "$1איתך")
+            .replace(Regex("(^|\s)אליו(?=\s|[?.!,]|$)"), "$1אליך")
+            .replace(Regex("(^|\s)אליה(?=\s|[?.!,]|$)"), "$1אלייך")
+            .replace(Regex("(^|\s)לו(?=\s|[?.!,]|$)"), "$1לך")
+            .replace(Regex("(^|\s)לה(?=\s|[?.!,]|$)"), "$1לך")
         if (isAsk && !s.endsWith("?")) s = "$s?"
         return s.trim()
     }

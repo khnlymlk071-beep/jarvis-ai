@@ -26,7 +26,10 @@ import java.util.Calendar
 
 class JarvisOverlayService : Service() {
     private lateinit var windowManager: WindowManager
-    private lateinit var hudView: TextView
+    private lateinit var rootContainer: android.widget.LinearLayout
+    private lateinit var inputBar: android.widget.LinearLayout
+    private lateinit var inputField: android.widget.EditText
+    private lateinit var overlayParams: WindowManager.LayoutParams
 
     override fun onCreate() {
         super.onCreate()
@@ -35,23 +38,98 @@ class JarvisOverlayService : Service() {
             return
         }
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val d = resources.displayMetrics.density
 
-        val bg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#CC0A192F"))
-            setStroke(6, Color.parseColor("#FF00E5FF"))
+        fun makePillBg(strokeHex: String = "#FF00E5FF"): GradientDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 12 * d
+            setColor(Color.parseColor("#D9081424"))
+            setStroke((1.2f * d).toInt().coerceAtLeast(1), Color.parseColor(strokeHex))
         }
 
-        hudView = TextView(this).apply {
-            text = "J"
+        rootContainer = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+        val pillsRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val botBtn = TextView(this).apply {
+            text = "בוט"
             setTextColor(Color.parseColor("#FF00E5FF"))
-            textSize = 20f
+            textSize = 11f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
-            background = bg
-            val size = (58 * resources.displayMetrics.density).toInt()
-            width = size
-            height = size
+            background = makePillBg("#FF00E5FF")
+            setPadding((9 * d).toInt(), (2 * d).toInt(), (9 * d).toInt(), (2 * d).toInt())
         }
+
+        val spacer = View(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams((5 * d).toInt(), 1)
+        }
+
+        val musicBtn = TextView(this).apply {
+            text = "מוזיקה"
+            setTextColor(Color.parseColor("#FF00E676"))
+            textSize = 11f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = makePillBg("#FF00E676")
+            setPadding((9 * d).toInt(), (2 * d).toInt(), (9 * d).toInt(), (2 * d).toInt())
+        }
+
+        pillsRow.addView(botBtn)
+        pillsRow.addView(spacer)
+        pillsRow.addView(musicBtn)
+
+        inputBar = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = makePillBg("#FF00E5FF")
+            setPadding((8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
+            val lp = android.widget.LinearLayout.LayoutParams(
+                (260 * d).toInt(),
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.topMargin = (4 * d).toInt()
+            layoutParams = lp
+        }
+
+        inputField = android.widget.EditText(this).apply {
+            hint = "פקודה לג'רוויס..."
+            setHintTextColor(Color.parseColor("#88A8B9D0"))
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            background = null
+            isSingleLine = true
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val sendBtn = TextView(this).apply {
+            text = "שלח"
+            setTextColor(Color.parseColor("#FF00E5FF"))
+            textSize = 12f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding((8 * d).toInt(), (4 * d).toInt(), (6 * d).toInt(), (4 * d).toInt())
+        }
+
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#FFFF5252"))
+            textSize = 12f
+            setPadding((6 * d).toInt(), (4 * d).toInt(), (4 * d).toInt(), (4 * d).toInt())
+        }
+
+        inputBar.addView(inputField)
+        inputBar.addView(sendBtn)
+        inputBar.addView(closeBtn)
+
+        rootContainer.addView(pillsRow)
+        rootContainer.addView(inputBar)
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -60,60 +138,103 @@ class JarvisOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        val params = WindowManager.LayoutParams(
+        overlayParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 260
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = (4 * d).toInt()
         }
 
-        var initialX = 0
-        var initialY = 0
-        var touchX = 0f
-        var touchY = 0f
-
-        hudView.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    touchX = event.rawX
-                    touchY = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    params.x = initialX + (event.rawX - touchX).toInt()
-                    params.y = initialY + (event.rawY - touchY).toInt()
-                    windowManager.updateViewLayout(hudView, params)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    val moved = kotlin.math.abs(event.rawX - touchX) > 12 || kotlin.math.abs(event.rawY - touchY) > 12
-                    if (!moved) {
-                        val intent = Intent(this, MainActivity::class.java).apply {
-                            action = Intent.ACTION_ASSIST
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(intent)
-                    }
-                    true
-                }
-                else -> false
+        fun setInputVisible(show: Boolean) {
+            inputBar.visibility = if (show) View.VISIBLE else View.GONE
+            overlayParams.flags = if (show) {
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            } else {
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            }
+            try { windowManager.updateViewLayout(rootContainer, overlayParams) } catch (_: Throwable) {}
+            if (show) {
+                inputField.requestFocus()
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                imm.showSoftInput(inputField, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
             }
         }
 
-        windowManager.addView(hudView, params)
+        fun executeOverlayCommand(raw: String) {
+            val cmd = raw.trim()
+            if (cmd.isBlank()) return
+            inputField.setText("")
+            setInputVisible(false)
+            val activeVm = com.aiassistant.device.ui.AssistantViewModel.activeInstance?.get()
+            if (activeVm != null && !activeVm.isRunning.value) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post { activeVm.sendMessage(cmd) }
+            } else {
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val prefs = PreferencesManager(applicationContext)
+                        val key = prefs.getPrimaryApiKey()
+                        if (key.isNotBlank()) {
+                            val mem = MemoryManager(applicationContext)
+                            val api = com.aiassistant.device.agent.GeminiApiClient()
+                            val reg = com.aiassistant.device.agent.ToolRegistry(applicationContext, prefs, api, mem)
+                            val eng = com.aiassistant.device.agent.GeminiAgentEngine(api, reg, mem, prefs)
+                            val res = eng.runTurn(cmd, key, prefs.modelName.ifBlank { "gemini-2.5-flash" }, prefs.systemPrompt, 12, false, { _, _, _, _ -> }, { true })
+                            res.onSuccess { reply ->
+                                if (reply.isNotBlank()) VoiceManager(applicationContext).speak(reply.trim(), instantLocal = true)
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                }
+            }
+        }
+
+        sendBtn.setOnClickListener { executeOverlayCommand(inputField.text.toString()) }
+        closeBtn.setOnClickListener { setInputVisible(false) }
+
+        fun attachDrag(view: View, onTap: () -> Unit) {
+            var initX = 0
+            var initY = 0
+            var tx = 0f
+            var ty = 0f
+            view.setOnTouchListener { _, ev ->
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initX = overlayParams.x; initY = overlayParams.y; tx = ev.rawX; ty = ev.rawY; true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        overlayParams.x = initX + (ev.rawX - tx).toInt()
+                        overlayParams.y = initY + (ev.rawY - ty).toInt()
+                        try { windowManager.updateViewLayout(rootContainer, overlayParams) } catch (_: Throwable) {}
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (kotlin.math.abs(ev.rawX - tx) + kotlin.math.abs(ev.rawY - ty) < 15) onTap()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+
+        attachDrag(botBtn) {
+            setInputVisible(inputBar.visibility != View.VISIBLE)
+        }
+        attachDrag(musicBtn) {
+            com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(applicationContext)
+        }
+
+        windowManager.addView(rootContainer, overlayParams)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        if (::hudView.isInitialized && hudView.isAttachedToWindow) {
-            windowManager.removeView(hudView)
+        if (::rootContainer.isInitialized && ::windowManager.isInitialized) {
+            try { windowManager.removeView(rootContainer) } catch (_: Throwable) {}
         }
     }
 
@@ -122,6 +243,12 @@ class JarvisOverlayService : Service() {
 
 class QuickCommandReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == ACTION_QUICK_MUSIC) {
+            val appCtx = context.applicationContext
+            val msg = com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(appCtx)
+            showPersistentQuickNotification(appCtx, msg.take(90))
+            return
+        }
         val results = intent?.let { androidx.core.app.RemoteInput.getResultsFromIntent(it) }
         val cmd = results?.getCharSequence(KEY_QUICK_CMD)?.toString()?.trim().orEmpty()
         if (cmd.isBlank()) {
@@ -146,6 +273,26 @@ class QuickCommandReceiver : BroadcastReceiver() {
             try {
                 val appCtx = context.applicationContext
                 val prefs = PreferencesManager(appCtx)
+                val lowerCmd = cmd.lowercase()
+                if (lowerCmd.contains("מה השעה") || lowerCmd == "שעה") {
+                    val nowStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                    val ans = "השעה עכשיו $nowStr, אדוני."
+                    showPersistentQuickNotification(appCtx, ans)
+                    val vm = VoiceManager(appCtx)
+                    val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    vm.speak(ans, instantLocal = true) { done.complete(Unit) }
+                    kotlinx.coroutines.withTimeoutOrNull(8_000L) { done.await() }
+                    vm.release()
+                    return@launch
+                }
+                val openMatch = Regex("^(?:פתח|תפתח|הפעל)\s+(.+)$").find(cmd)
+                if (openMatch != null) {
+                    val appTarget = openMatch.groupValues[1].trim()
+                    val launcher = com.aiassistant.device.tools.AppLauncherTool(appCtx)
+                    launcher.launchApp(appTarget)
+                    showPersistentQuickNotification(appCtx, "פותח את $appTarget")
+                    return@launch
+                }
                 val key = prefs.getPrimaryApiKey()
                 if (key.isNotBlank()) {
                     val memory = MemoryManager(appCtx)
@@ -191,6 +338,7 @@ class QuickCommandReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_QUICK_CMD = "com.aiassistant.device.ACTION_QUICK_COMMAND"
+        const val ACTION_QUICK_MUSIC = "com.aiassistant.device.ACTION_QUICK_MUSIC"
         const val CHANNEL_ID = JarvisBackgroundService.CHANNEL_ID
         const val NOTIF_ID = JarvisBackgroundService.NOTIF_ID
         const val KEY_QUICK_CMD = "jarvis_quick_cmd"
@@ -211,9 +359,25 @@ class QuickCommandReceiver : BroadcastReceiver() {
             val replyPi = android.app.PendingIntent.getBroadcast(context, NOTIF_ID, replyIntent, flags)
             return androidx.core.app.NotificationCompat.Action.Builder(
                 android.R.drawable.ic_menu_edit,
-                "כתוב לג'רוויס",
+                "בוט",
                 replyPi
             ).addRemoteInput(remoteInput).build()
+        }
+
+        fun buildQuickMusicAction(context: Context): androidx.core.app.NotificationCompat.Action {
+            val musicIntent = Intent(context, QuickCommandReceiver::class.java).apply {
+                action = ACTION_QUICK_MUSIC
+                setPackage(context.packageName)
+            }
+            val musicPi = android.app.PendingIntent.getBroadcast(
+                context, 4207, musicIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            return androidx.core.app.NotificationCompat.Action.Builder(
+                android.R.drawable.ic_media_play,
+                "מוזיקה",
+                musicPi
+            ).build()
         }
 
         fun showPersistentQuickNotification(context: Context, statusText: String = "מאזין ברקע — לחץ 'כתוב לג'רוויס' להקלדה מכל מסך") {
@@ -234,12 +398,12 @@ class QuickCommandReceiver : BroadcastReceiver() {
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                 )
                 val notif = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setContentTitle("J.A.R.V.I.S. AI")
+                    .setContentTitle("J.A.R.V.I.S.")
                     .setContentText(statusText)
-                    .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(statusText))
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                     .setContentIntent(openPi)
                     .addAction(buildQuickReplyAction(context))
+                    .addAction(buildQuickMusicAction(context))
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
                     .build()

@@ -77,6 +77,44 @@ class AssistantNotificationListenerService : NotificationListenerService() {
             MemoryManager(this).appendChatMessage(title, title, text, isBot = false)
         }
 
+        // God's Eye Target Watchlist Monitor
+        val watchTargets = prefs.godsEyeWatchlist.split(",").map { it.trim() }.filter { it.length >= 2 }
+        val matchedWatch = watchTargets.firstOrNull { w ->
+            title.contains(w, ignoreCase = true) || text.contains(w, ignoreCase = true)
+        }
+        if (matchedWatch != null && summarizedKeys.putIfAbsent("watch:$dedupKey", true) == null) {
+            val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(sbn.postTime))
+            watchlistAlerts.addFirst("$timeStr • [$matchedWatch] $title: ${text.take(90)}")
+            while (watchlistAlerts.size > 25) watchlistAlerts.removeLast()
+            scope.launch {
+                val vm = com.aiassistant.device.voice.VoiceManager(this@AssistantNotificationListenerService)
+                vm.speak("התראת עין אלוהים: זוהתה פעילות עבור $matchedWatch מ$title.", instantLocal = true)
+            }
+        }
+
+        // Ultron Security Guard: detect suspicious/phishing links
+        val lowText = text.lowercase()
+        val hasPhishUrl = lowText.contains("bit.ly/") || lowText.contains("tinyurl.com/") || lowText.contains("is.gd/") ||
+            (lowText.contains("http") && (lowText.contains("נחסם") || lowText.contains("אימות כרטיס") || lowText.contains("עדכון סיסמה") || lowText.contains("חוב לתשלום")))
+        if (hasPhishUrl && summarizedKeys.putIfAbsent("ultron:$dedupKey", true) == null) {
+            scope.launch {
+                val vm = com.aiassistant.device.voice.VoiceManager(this@AssistantNotificationListenerService)
+                vm.speak("אזהרת אבטחה אולטרון: התקבלה הודעה עם קישור חשוד מ$title.", instantLocal = true)
+            }
+        } else if (com.aiassistant.device.voice.VoiceManager.isBluetoothHeadsetConnected(this) &&
+            (isGoogleChat || sbn.packageName.contains("whatsapp") || sbn.packageName.contains("messaging") || sbn.packageName.contains("sms")) &&
+            summarizedKeys.putIfAbsent("friday:$dedupKey", true) == null) {
+            // F.R.I.D.A.Y. Bluetooth Headset Auto-Read
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastFridaySpeakMs > 4500L) {
+                lastFridaySpeakMs = nowMs
+                scope.launch {
+                    val vm = com.aiassistant.device.voice.VoiceManager(this@AssistantNotificationListenerService)
+                    vm.speak("הודעה מ$title: ${text.take(120)}", instantLocal = true)
+                }
+            }
+        }
+
         if (prefs.autoReplyGoogleChatEnabled && isTargetAutoReplyChat && replyAction != null && prefs.apiKey.isNotBlank()) {
             if (repliedKeys.putIfAbsent(dedupKey, true) == null) {
                 scope.launch {
@@ -249,8 +287,12 @@ class AssistantNotificationListenerService : NotificationListenerService() {
 
     companion object {
         private val recentList = ConcurrentLinkedDeque<NotificationItem>()
+        private val watchlistAlerts = ConcurrentLinkedDeque<String>()
+
+        fun getWatchlistAlerts(): List<String> = watchlistAlerts.toList()
         private val repliedKeys = ConcurrentHashMap<String, Boolean>()
         private val summarizedKeys = ConcurrentHashMap<String, Boolean>()
+        @Volatile private var lastFridaySpeakMs: Long = 0L
         private val rxUrl: Regex = Regex("https?://[^\\s]+")
         private val rxScriptStyle: Regex = Regex("(?is)<(script|style)[^>]*>.*?</\\1>")
         private val rxHtmlTags: Regex = Regex("<[^>]+>")

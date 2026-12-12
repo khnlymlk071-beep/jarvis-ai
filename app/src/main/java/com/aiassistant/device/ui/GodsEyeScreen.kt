@@ -2,12 +2,16 @@ package com.aiassistant.device.ui
 
 import android.Manifest
 import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.location.LocationManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,14 +44,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AirplanemodeActive
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TrackChanges
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -108,27 +115,49 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.tan
 
-private val godEyeHttp = OkHttpClient.Builder()
-    .connectTimeout(5, TimeUnit.SECONDS)
-    .readTimeout(8, TimeUnit.SECONDS)
-    .build()
+private val godEyeHttp by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .readTimeout(9, TimeUnit.SECONDS)
+        .build()
+}
 
-private val godEyeTileCache = android.util.LruCache<String, ImageBitmap>(48)
+private val godEyeTileCache = android.util.LruCache<String, ImageBitmap>(120)
 
-data class RadarBlip(val label: String, val sub: String, val angleDeg: Float, val radiusFrac: Float, val isBt: Boolean)
+data class RadarBlip(
+    val label: String,
+    val type: String,
+    val angleDeg: Float,
+    val radiusFrac: Float,
+    val isBt: Boolean,
+    val detail: String = ""
+)
+
+data class AirFlightBlip(
+    val callsign: String,
+    val country: String,
+    val lat: Double,
+    val lon: Double,
+    val altMeters: Int,
+    val speedKmh: Int,
+    val headingDeg: Float
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -143,36 +172,59 @@ fun GodsEyeScreen(
 
     var modeTab by remember { mutableIntStateOf(0) }
     var targetQuery by remember { mutableStateOf("") }
-    var lat by remember { mutableStateOf(31.7683) }
-    var lon by remember { mutableStateOf(35.2137) }
-    var zoom by remember { mutableIntStateOf(19) }
+
+    var lat by remember { mutableStateOf(32.0853) }
+    var lon by remember { mutableStateOf(34.7818) }
+    var zoom by remember { mutableIntStateOf(16) }
     var isDiving by remember { mutableStateOf(false) }
-    var satStatus by remember { mutableStateOf("מאתר קואורדינטות חיות...") }
-    var areaIntelText by remember { mutableStateOf("לחץ 'צלילת עין אלוהים' או הזן כתובת לסריקת שטח ותחנות.") }
+    var satStatus by remember { mutableStateOf("מוכן לסריקה לוויינית") }
+    var areaIntelText by remember { mutableStateOf("הזן כתובת, מסעדה, עסק או שם אדם ולחץ סריקה לקבלת מודיעין חי + צלילת לוויין.") }
 
     var capturedBmp by remember { mutableStateOf<Bitmap?>(null) }
-    var visionResult by remember { mutableStateOf("צלם פריים חי כדי שג'רוויס ינתח אובייקטים, שלטים, רכבים וטקסט על גבי HUD.") }
+    var visionResult by remember { mutableStateOf("לחץ 'צלם וסרוק' להפעלת Target Lock, קריאת לוחיות/שלטים וחיפוש רשת אוטומטי.") }
     var isAnalyzingVision by remember { mutableStateOf(false) }
 
     var radarBlips by remember { mutableStateOf<List<RadarBlip>>(emptyList()) }
-    var radarSummary by remember { mutableStateOf("מוכן לסריקת מכשירי Bluetooth ורשת מקומית...") }
+    var radarSummary by remember { mutableStateOf("לחץ 'סרוק' לאיתור מכשירי Bluetooth (מרחק חם/קר), יצרני חומרה ורשת מקומית.") }
     var isScanningRadar by remember { mutableStateOf(false) }
 
-    var dossierResult by remember { mutableStateOf("הזן שם איש קשר או מילת מפתח והפק תיק מודיעין מלא (שיחות, הודעות, יומן, כתובת).") }
-    var isBuildingDossier by remember { mutableStateOf(false) }
+    var dossierResult by remember { mutableStateOf("הזן שם איש קשר/מטרה להצלבת אנשי קשר, שיחות, התראות ויומן.") }
     var dossierAddress by remember { mutableStateOf<String?>(null) }
+    var isBuildingDossier by remember { mutableStateOf(false) }
+    var watchInput by remember { mutableStateOf("") }
+    var watchList by remember {
+        mutableStateOf(viewModel.prefs.godsEyeWatchlist.split(",").map { it.trim() }.filter { it.isNotBlank() })
+    }
+    var watchAlerts by remember { mutableStateOf(AssistantNotificationListenerService.getWatchlistAlerts()) }
 
-    val inf = rememberInfiniteTransition(label = "god_eye_hud")
+    var airFlights by remember { mutableStateOf<List<AirFlightBlip>>(emptyList()) }
+    var airStatus by remember { mutableStateOf("לחץ 'סרוק שמיים' לאיתור טיסות חיות ברדיוס 60 ק״מ.") }
+    var isScanningAir by remember { mutableStateOf(false) }
+
+    var liveCams by remember {
+        mutableStateOf<List<Pair<String, String>>>(
+            listOf(
+                "מצלמות איילון ותנועה ישראל" to "https://www.zetov.info/road_camera.php",
+                "מחלף מסובים כביש 4 שידור חי" to "https://www.zetov.info/road_camera/road_camera_4mesubim.htm",
+                "חופי תל אביב שידור חי" to "https://www.tel-aviv.gov.il/Residents/Environment/Pages/Sea.aspx",
+                "מצלמות הכותל המערבי ירושלים" to "https://www.thekotel.org/kotel_cameras/"
+            )
+        )
+    }
+    var isSearchingCams by remember { mutableStateOf(false) }
+    var camStatus by remember { mutableStateOf("מצלמות ציבוריות מוכנות לצפייה, או הזן עיר/צומת למעלה וחפש מצלמות חיות.") }
+
+    val inf = rememberInfiniteTransition(label = "hud")
     val sweepAngle by inf.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)),
         label = "sweep"
     )
     val reticlePulse by inf.animateFloat(
-        initialValue = 0.35f,
+        initialValue = 0.55f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label = "pulse"
     )
 
@@ -180,7 +232,7 @@ fun GodsEyeScreen(
         if (bmp != null) {
             capturedBmp = bmp
             isAnalyzingVision = true
-            visionResult = "סורק פריים עם Gemini Vision..."
+            visionResult = "Target Lock פעיל — סורק פריים ומצליב מודיעין רשת..."
             scope.launch {
                 val out = ByteArrayOutputStream()
                 bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
@@ -195,27 +247,30 @@ fun GodsEyeScreen(
         }
     }
 
-    fun triggerSatelliteDive(targetLat: Double, targetLon: Double, label: String) {
+    fun triggerSatelliteDive(targetLat: Double, targetLon: Double, label: String, customIntel: String? = null, speakHud: Boolean = false) {
         scope.launch {
             isDiving = true
             lat = targetLat
             lon = targetLon
-            satStatus = "צולל ליעד: $label"
-            for (z in listOf(11, 13, 15, 17, 18, 19)) {
+            satStatus = "צולל ממסלול לווייני אל: $label"
+            for (z in listOf(4, 7, 10, 13, 16, 18, 19)) {
                 zoom = z
-                delay(240)
+                delay(160)
             }
             isDiving = false
             satStatus = "נעול על: $label (${String.format(Locale.US, "%.4f, %.4f", lat, lon)})"
-            val intel = withContext(Dispatchers.IO) { fetchGodsEyeAreaIntel(lat, lon) }
-            areaIntelText = intel
+            if (speakHud) {
+                viewModel.voiceManager.speak("עין אלוהים נעולה על $label.", instantLocal = true)
+            }
+            val busIntel = withContext(Dispatchers.IO) { fetchGodsEyeAreaIntel(lat, lon) }
+            areaIntelText = if (!customIntel.isNullOrBlank()) "$customIntel\n\n$busIntel" else busIntel
         }
     }
 
     fun runLocalRadarScan() {
         scope.launch {
             isScanningRadar = true
-            radarSummary = "סורק Bluetooth + רשת Wi-Fi מקומית..."
+            radarSummary = "סורק Bluetooth (RSSI מרחק), יצרני MAC ורשת Wi-Fi..."
             val (blips, summary) = withContext(Dispatchers.IO) { scanLocalNetworkAndBluetooth(context) }
             radarBlips = blips
             radarSummary = summary
@@ -233,7 +288,34 @@ fun GodsEyeScreen(
             val (report, foundAddr) = withContext(Dispatchers.IO) { buildTargetDossier(context, q) }
             dossierResult = report
             dossierAddress = foundAddr
+            watchAlerts = AssistantNotificationListenerService.getWatchlistAlerts()
             isBuildingDossier = false
+        }
+    }
+
+    fun runAirRadarScan() {
+        scope.launch {
+            isScanningAir = true
+            airStatus = "מושך נתוני טיסות חיים (ADS-B) ברדיוס 60 ק״מ..."
+            val (flights, status) = withContext(Dispatchers.IO) { fetchLiveAircraftRadar(lat, lon) }
+            airFlights = flights
+            airStatus = status
+            isScanningAir = false
+        }
+    }
+
+    fun runLiveCamSearch(q: String) {
+        scope.launch {
+            isSearchingCams = true
+            camStatus = "מחפש מצלמות שידור חי ציבוריות עבור '${q.ifBlank { "ישראל" }}'..."
+            val found = viewModel.fetchPublicLiveCams(q)
+            if (found.isNotEmpty()) {
+                liveCams = (found + liveCams).distinctBy { it.second }
+                camStatus = "נמצאו ${found.size} מצלמות חיות חדשות עבור '$q'."
+            } else {
+                camStatus = "לא אותרו קישורים נוספים, מוצגות המצלמות הציבוריות המובנות."
+            }
+            isSearchingCams = false
         }
     }
 
@@ -280,6 +362,7 @@ fun GodsEyeScreen(
 
     val cyan = Color(0xFF00E5FF)
     val neonGreen = Color(0xFF00E676)
+    val warnOrange = Color(0xFFFF9100)
 
     Scaffold(
         modifier = modifier,
@@ -349,7 +432,7 @@ fun GodsEyeScreen(
                 OutlinedTextField(
                     value = targetQuery,
                     onValueChange = { targetQuery = it },
-                    placeholder = { Text("שם איש קשר או כתובת לסריקה...") },
+                    placeholder = { Text("שם, כתובת, מסעדה או עיר לסריקה...") },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -357,23 +440,33 @@ fun GodsEyeScreen(
                     onClick = {
                         val q = targetQuery.trim()
                         if (q.isNotBlank()) {
-                            if (modeTab == 0) {
-                                scope.launch {
-                                    val geo = withContext(Dispatchers.IO) { geocodeGodsEye(q) }
-                                    if (geo != null) {
-                                        triggerSatelliteDive(geo.first, geo.second, q)
-                                    } else {
-                                        satStatus = "לא נמצאה כתובת — מנסה תיק מודיעין..."
-                                        modeTab = 3
-                                        runTargetDossier(q)
+                            scope.launch {
+                                satStatus = "סורק רשת + לוויין עבור '$q'..."
+                                areaIntelText = "שולף מודיעין חי מהרשת (כשרות, שעות, שידור חי, פרטים)..."
+                                val webDeferred = async { viewModel.fetchGodsEyeWebIntel(q) }
+                                val geoDeferred = async(Dispatchers.IO) { geocodeGodsEye(q) }
+                                val (webText, wLat, wLon) = webDeferred.await()
+                                val geo = geoDeferred.await() ?: if (wLat != null && wLon != null) (wLat to wLon) else null
+                                val localDossier = withContext(Dispatchers.IO) { buildTargetDossier(context, q).first }
+                                val combinedIntel = buildString {
+                                    appendLine(webText)
+                                    if (!localDossier.contains("לא נמצאו רשומות מקומיות")) {
+                                        appendLine()
+                                        appendLine(localDossier)
                                     }
+                                }.trim()
+                                if (geo != null) {
+                                    modeTab = 0
+                                    triggerSatelliteDive(geo.first, geo.second, q, combinedIntel, speakHud = true)
+                                } else {
+                                    modeTab = 3
+                                    dossierResult = combinedIntel
+                                    satStatus = "מודיעין הושלם: $q"
+                                    viewModel.voiceManager.speak("הופק תיק מודיעין על $q.", instantLocal = true)
                                 }
-                            } else {
-                                modeTab = 3
-                                runTargetDossier(q)
                             }
                         } else {
-                            triggerSatelliteDive(lat, lon, "מיקום נוכחי")
+                            triggerSatelliteDive(lat, lon, "מיקום נוכחי", speakHud = true)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = cyan, contentColor = Color(0xFF041420))
@@ -383,10 +476,12 @@ fun GodsEyeScreen(
             }
 
             ScrollableTabRow(selectedTabIndex = modeTab, edgePadding = 0.dp) {
-                Tab(selected = modeTab == 0, onClick = { modeTab = 0 }, text = { Text("צלילת לוויין") }, icon = { Icon(Icons.Default.MyLocation, null) })
+                Tab(selected = modeTab == 0, onClick = { modeTab = 0 }, text = { Text("לוויין") }, icon = { Icon(Icons.Default.MyLocation, null) })
                 Tab(selected = modeTab == 1, onClick = { modeTab = 1 }, text = { Text("מצלמת HUD") }, icon = { Icon(Icons.Default.CameraAlt, null) })
-                Tab(selected = modeTab == 2, onClick = { modeTab = 2 }, text = { Text("רדאר רשת/BT") }, icon = { Icon(Icons.Default.TrackChanges, null) })
-                Tab(selected = modeTab == 3, onClick = { modeTab = 3 }, text = { Text("תיק מודיעין") }, icon = { Icon(Icons.Default.PersonSearch, null) })
+                Tab(selected = modeTab == 2, onClick = { modeTab = 2 }, text = { Text("רדאר BT/רשת") }, icon = { Icon(Icons.Default.TrackChanges, null) })
+                Tab(selected = modeTab == 3, onClick = { modeTab = 3 }, text = { Text("תיק ומעקב") }, icon = { Icon(Icons.Default.PersonSearch, null) })
+                Tab(selected = modeTab == 4, onClick = { modeTab = 4 }, text = { Text("טיסות חי") }, icon = { Icon(Icons.Default.AirplanemodeActive, null) })
+                Tab(selected = modeTab == 5, onClick = { modeTab = 5 }, text = { Text("מצלמות חיות") }, icon = { Icon(Icons.Default.Videocam, null) })
             }
 
             when (modeTab) {
@@ -406,13 +501,13 @@ fun GodsEyeScreen(
                                 .padding(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            FilledTonalButton(onClick = { triggerSatelliteDive(lat, lon, "מיקום נוכחי") }, enabled = !isDiving) {
+                            FilledTonalButton(onClick = { triggerSatelliteDive(lat, lon, "מיקום נוכחי", speakHud = true) }, enabled = !isDiving) {
                                 Text(if (isDiving) "צולל..." else "צלילת 3D", style = MaterialTheme.typography.labelSmall)
                             }
-                            FilledTonalButton(onClick = { zoom = (zoom + 1).coerceIn(5, 19) }) {
+                            FilledTonalButton(onClick = { zoom = (zoom + 1).coerceIn(4, 19) }) {
                                 Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
                             }
-                            FilledTonalButton(onClick = { zoom = (zoom - 1).coerceIn(5, 19) }) {
+                            FilledTonalButton(onClick = { zoom = (zoom - 1).coerceIn(4, 19) }) {
                                 Icon(Icons.Default.Remove, null, modifier = Modifier.size(16.dp))
                             }
                         }
@@ -443,13 +538,13 @@ fun GodsEyeScreen(
                     ) {
                         Icon(Icons.Default.CameraAlt, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isAnalyzingVision) "מנתח פריים..." else "צלם וסרוק עם עין אלוהים")
+                        Text(if (isAnalyzingVision) "Target Lock מנתח..." else "צלם וסרוק (Target Lock + OCR + רשת)")
                     }
                     if (capturedBmp != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(230.dp)
+                                .height(240.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .border(1.5.dp, cyan, RoundedCornerShape(14.dp))
                         ) {
@@ -462,12 +557,39 @@ fun GodsEyeScreen(
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val yPos = ((sweepAngle / 360f) * size.height)
                                 drawLine(
-                                    color = cyan.copy(alpha = 0.8f),
+                                    color = cyan.copy(alpha = 0.85f),
                                     start = Offset(0f, yPos),
                                     end = Offset(size.width, yPos),
                                     strokeWidth = 4f
                                 )
+                                val padX = size.width * 0.18f
+                                val padY = size.height * 0.18f
+                                val bLen = 28f
+                                val l = padX
+                                val r = size.width - padX
+                                val t = padY
+                                val b = size.height - padY
+                                val lockCol = neonGreen.copy(alpha = reticlePulse)
+                                drawLine(lockCol, Offset(l, t), Offset(l + bLen, t), 5f)
+                                drawLine(lockCol, Offset(l, t), Offset(l, t + bLen), 5f)
+                                drawLine(lockCol, Offset(r, t), Offset(r - bLen, t), 5f)
+                                drawLine(lockCol, Offset(r, t), Offset(r, t + bLen), 5f)
+                                drawLine(lockCol, Offset(l, b), Offset(l + bLen, b), 5f)
+                                drawLine(lockCol, Offset(l, b), Offset(l, b - bLen), 5f)
+                                drawLine(lockCol, Offset(r, b), Offset(r - bLen, b), 5f)
+                                drawLine(lockCol, Offset(r, b), Offset(r, b - bLen), 5f)
                             }
+                            Text(
+                                "TARGET LOCK",
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(8.dp)
+                                    .background(Color(0xAA041420), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                color = neonGreen,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall
+                            )
                         }
                     }
                     Card(
@@ -524,7 +646,7 @@ fun GodsEyeScreen(
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.Default.Bluetooth, null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isScanningRadar) "סורק סביבה..." else "סרוק מחדש רשת ו־Bluetooth")
+                        Text(if (isScanningRadar) "סורק מרחק ויצרנים..." else "סרוק BT (חם/קר) + יצרני רשת")
                     }
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -557,12 +679,176 @@ fun GodsEyeScreen(
                                 modeTab = 0
                                 scope.launch {
                                     val geo = withContext(Dispatchers.IO) { geocodeGodsEye(addr) }
-                                    if (geo != null) triggerSatelliteDive(geo.first, geo.second, addr)
+                                    if (geo != null) triggerSatelliteDive(geo.first, geo.second, addr, speakHud = true)
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("צלול לכתובת במפת הלוויין: ${dossierAddress}")
+                        }
+                    }
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1424)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.border(1.dp, cyan.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("מעקב יעד בזמן אמת (Watchlist)", color = cyan, fontWeight = FontWeight.Bold)
+                            Text(
+                                "כל שם או מילת מפתח שתוסיף יוקראו בקול מיד כשתתקבל התראה או הודעה תואמת.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFB0C4DE)
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(
+                                    value = watchInput,
+                                    onValueChange = { watchInput = it },
+                                    placeholder = { Text("שם איש קשר או מילה למעקב...") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(onClick = {
+                                    val w = watchInput.trim()
+                                    if (w.length >= 2 && !watchList.contains(w)) {
+                                        val updated = watchList + w
+                                        watchList = updated
+                                        viewModel.prefs.godsEyeWatchlist = updated.joinToString(",")
+                                        watchInput = ""
+                                    }
+                                }) {
+                                    Icon(Icons.Default.Add, null)
+                                }
+                            }
+                            if (watchList.isNotEmpty()) {
+                                watchList.forEach { w ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("• $w", color = neonGreen, style = MaterialTheme.typography.bodyMedium)
+                                        IconButton(onClick = {
+                                            val updated = watchList.filterNot { it == w }
+                                            watchList = updated
+                                            viewModel.prefs.godsEyeWatchlist = updated.joinToString(",")
+                                        }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "הסר", tint = warnOrange)
+                                        }
+                                    }
+                                }
+                            }
+                            if (watchAlerts.isNotEmpty()) {
+                                Text("התראות שיורטו:", color = warnOrange, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                                watchAlerts.take(6).forEach { a ->
+                                    Text(a, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+                4 -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(250.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF040D18))
+                            .border(1.5.dp, cyan.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val maxR = minOf(cx, cy) * 0.86f
+                            for (f in listOf(0.33f, 0.66f, 1f)) {
+                                drawCircle(cyan.copy(alpha = 0.25f), radius = maxR * f, center = Offset(cx, cy), style = Stroke(2f))
+                            }
+                            drawLine(cyan.copy(alpha = 0.22f), Offset(cx - maxR, cy), Offset(cx + maxR, cy), 1.5f)
+                            drawLine(cyan.copy(alpha = 0.22f), Offset(cx, cy - maxR), Offset(cx, cy + maxR), 1.5f)
+                            val rad = (sweepAngle * PI / 180.0).toFloat()
+                            drawLine(
+                                brush = Brush.linearGradient(listOf(cyan.copy(alpha = 0.1f), cyan), Offset(cx, cy), Offset(cx + maxR * cos(rad), cy + maxR * sin(rad))),
+                                start = Offset(cx, cy),
+                                end = Offset(cx + maxR * cos(rad), cy + maxR * sin(rad)),
+                                strokeWidth = 4f
+                            )
+                            airFlights.forEach { fl ->
+                                val dLat = (fl.lat - lat) / 0.65
+                                val dLon = (fl.lon - lon) / 0.65
+                                val fx = (cx + dLon.toFloat() * maxR).coerceIn(cx - maxR, cx + maxR)
+                                val fy = (cy - dLat.toFloat() * maxR).coerceIn(cy - maxR, cy + maxR)
+                                drawCircle(warnOrange.copy(alpha = 0.35f), radius = 12f, center = Offset(fx, fy))
+                                drawCircle(warnOrange, radius = 5f, center = Offset(fx, fy))
+                                val hRad = ((fl.headingDeg - 90f) * PI / 180.0).toFloat()
+                                drawLine(warnOrange, Offset(fx, fy), Offset(fx + 18f * cos(hRad), fy + 18f * sin(hRad)), 3f)
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = { runAirRadarScan() },
+                        enabled = !isScanningAir,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = cyan, contentColor = Color(0xFF041420))
+                    ) {
+                        Icon(Icons.Default.AirplanemodeActive, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isScanningAir) "סורק מרחב אווירי..." else "סרוק שמיים (מטוסים חיים ברדיוס 60 ק״מ)")
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(airStatus, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                            airFlights.take(15).forEach { fl ->
+                                Text(
+                                    "✈ ${fl.callsign} (${fl.country}) • גובה ${fl.altMeters} מ׳ • ${fl.speedKmh} קמ״ש",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                    }
+                }
+                5 -> {
+                    Button(
+                        onClick = { runLiveCamSearch(targetQuery.trim()) },
+                        enabled = !isSearchingCams,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = cyan, contentColor = Color(0xFF041420))
+                    ) {
+                        Icon(Icons.Default.Videocam, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isSearchingCams) "מאתר שידורים חיים..." else "חפש מצלמות חיות עבור '${targetQuery.ifBlank { "ישראל" }}'")
+                    }
+                    Text(camStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    liveCams.forEach { (camName, camUrl) ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(camUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    } catch (_: Throwable) {}
+                                },
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1424)),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Default.Videocam, contentDescription = null, tint = neonGreen)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(camName, color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text(camUrl, color = cyan, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    }
+                                }
+                                Text("צפה ▶", color = neonGreen, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -589,14 +875,19 @@ private fun GodsEyeSatelliteCanvas(lat: Double, lon: Double, zoom: Int, pulse: F
                         val key = "sat/$zoom/$tx/$ty"
                         val cached = godEyeTileCache.get(key)
                         if (cached != null) return@async key to cached
-                        val url = "https://mt1.google.com/vt/lyrs=y&hl=iw&x=$tx&y=$ty&z=$zoom"
-                        val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
-                        val bytes = try { godEyeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null } } catch (_: Throwable) { null }
-                        if (bytes != null) {
-                            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                            if (bmp != null) {
-                                godEyeTileCache.put(key, bmp)
-                                return@async key to bmp
+                        val urls = listOf(
+                            "https://mt1.google.com/vt/lyrs=y&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom",
+                            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$zoom/$ty/$tx"
+                        )
+                        for (url in urls) {
+                            val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
+                            val bytes = try { godEyeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null } } catch (_: Throwable) { null }
+                            if (bytes != null) {
+                                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                if (bmp != null) {
+                                    godEyeTileCache.put(key, bmp)
+                                    return@async key to bmp
+                                }
                             }
                         }
                         null
@@ -614,92 +905,176 @@ private fun GodsEyeSatelliteCanvas(lat: Double, lon: Double, zoom: Int, pulse: F
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val cx = (lon + 180.0) / 360.0 * (1 shl zoom)
+        val n = (1 shl zoom).toDouble()
+        val exactX = (lon + 180.0) / 360.0 * n
         val latRad = Math.toRadians(lat.coerceIn(-85.0, 85.0))
-        val cy = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / PI) / 2.0 * (1 shl zoom)
-        val tileSize = 256f * density
-        val ox = w / 2f - (cx * tileSize).toFloat()
-        val oy = h / 2f - (cy * tileSize).toFloat()
+        val exactY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / PI) / 2.0 * n
+        val cx = floor(exactX).toInt()
+        val cy = floor(exactY).toInt()
+        val fracX = (exactX - cx).toFloat()
+        val fracY = (exactY - cy).toFloat()
+        val tileSize = (minOf(w, h) * 0.56f).toInt().coerceAtLeast(180)
         val maxN = 1 shl zoom
-        for (tx in floor((-ox) / tileSize).toInt()..floor((w - ox) / tileSize).toInt()) {
-            for (ty in floor((-oy) / tileSize).toInt()..floor((h - oy) / tileSize).toInt()) {
-                if (ty < 0 || ty >= maxN) continue
-                val wx = ((tx % maxN) + maxN) % maxN
-                val img = tilesMap["sat/$zoom/$wx/$ty"] ?: godEyeTileCache.get("sat/$zoom/$wx/$ty") ?: continue
-                drawImage(
-                    image = img,
-                    dstOffset = IntOffset((tx * tileSize + ox).toInt(), (ty * tileSize + oy).toInt()),
-                    dstSize = IntSize(tileSize.toInt() + 1, tileSize.toInt() + 1)
-                )
+
+        for (dx in -1..1) {
+            for (dy in -1..1) {
+                val tx = ((cx + dx) % maxN + maxN) % maxN
+                val ty = (cy + dy).coerceIn(0, maxN - 1)
+                val bmp = tilesMap["sat/$zoom/$tx/$ty"] ?: continue
+                val drawX = (w / 2f - fracX * tileSize + dx * tileSize).toInt()
+                val drawY = (h / 2f - fracY * tileSize + dy * tileSize).toInt()
+                drawImage(bmp, dstOffset = IntOffset(drawX, drawY), dstSize = IntSize(tileSize + 1, tileSize + 1))
             }
         }
-        val mx = w / 2f
-        val my = h / 2f
-        drawCircle(cyan.copy(alpha = 0.7f * pulse), radius = 34f, center = Offset(mx, my), style = Stroke(3f))
-        drawCircle(cyan.copy(alpha = 0.35f), radius = 64f, center = Offset(mx, my), style = Stroke(2f))
-        drawLine(cyan.copy(alpha = 0.75f), Offset(mx - 80f, my), Offset(mx - 20f, my), 2.5f)
-        drawLine(cyan.copy(alpha = 0.75f), Offset(mx + 20f, my), Offset(mx + 80f, my), 2.5f)
-        drawLine(cyan.copy(alpha = 0.75f), Offset(mx, my - 80f), Offset(mx, my - 20f), 2.5f)
-        drawLine(cyan.copy(alpha = 0.75f), Offset(mx, my + 20f), Offset(mx, my + 80f), 2.5f)
+
+        val center = Offset(w / 2f, h / 2f)
+        drawCircle(cyan.copy(alpha = 0.7f * pulse), radius = 36f, center = center, style = Stroke(3f))
+        drawCircle(cyan.copy(alpha = 0.35f), radius = 70f, center = center, style = Stroke(1.5f))
+        drawLine(cyan.copy(alpha = 0.7f), Offset(center.x - 52f, center.y), Offset(center.x - 14f, center.y), 2.5f)
+        drawLine(cyan.copy(alpha = 0.7f), Offset(center.x + 14f, center.y), Offset(center.x + 52f, center.y), 2.5f)
+        drawLine(cyan.copy(alpha = 0.7f), Offset(center.x, center.y - 52f), Offset(center.x, center.y - 14f), 2.5f)
+        drawLine(cyan.copy(alpha = 0.7f), Offset(center.x, center.y + 14f), Offset(center.x, center.y + 52f), 2.5f)
     }
 }
 
 private fun geocodeGodsEye(query: String): Pair<Double, Double>? {
     return try {
-        val q = URLEncoder.encode(query, "UTF-8")
-        val req = Request.Builder()
-            .url("https://nominatim.openstreetmap.org/search?q=$q&countrycodes=il&format=json&limit=1")
-            .header("User-Agent", "JarvisGodsEye/1.0")
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val nomReq = Request.Builder()
+            .url("https://nominatim.openstreetmap.org/search?q=$enc&format=json&limit=1&accept-language=he")
+            .header("User-Agent", "JarvisGodsEye/2.0")
             .build()
-        val body = godEyeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-        val arr = JSONArray(body)
-        if (arr.length() > 0) {
-            val o = arr.getJSONObject(0)
-            o.getDouble("lat") to o.getDouble("lon")
-        } else null
+        val nomBody = try { godEyeHttp.newCall(nomReq).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } } catch (_: Throwable) { null }
+        if (!nomBody.isNullOrBlank()) {
+            val arr = JSONArray(nomBody)
+            if (arr.length() > 0) {
+                val obj = arr.getJSONObject(0)
+                return obj.getDouble("lat") to obj.getDouble("lon")
+            }
+        }
+        val phReq = Request.Builder()
+            .url("https://photon.komoot.io/api/?q=$enc&limit=1")
+            .header("User-Agent", "JarvisGodsEye/2.0")
+            .build()
+        val phBody = try { godEyeHttp.newCall(phReq).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } } catch (_: Throwable) { null }
+        if (!phBody.isNullOrBlank()) {
+            val feats = JSONObject(phBody).optJSONArray("features")
+            if (feats != null && feats.length() > 0) {
+                val coords = feats.getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates")
+                return coords.getDouble(1) to coords.getDouble(0)
+            }
+        }
+        null
     } catch (_: Throwable) { null }
 }
 
 private fun fetchGodsEyeAreaIntel(lat: Double, lon: Double): String {
     return try {
-        val u = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${lat - 0.005}&lat__less=${lat + 0.005}&lon__greater=${lon - 0.005}&lon__less=${lon + 0.005}&limit=10"
-        val body = godEyeHttp.newCall(Request.Builder().url(u).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-        val arr = if (body.trim().startsWith("[")) JSONArray(body) else JSONArray()
-        val revUrl = "https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lon&accept-language=he&format=json"
-        val revBody = godEyeHttp.newCall(Request.Builder().url(revUrl).header("User-Agent", "JarvisGodsEye/1.0").build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-        val addrName = if (revBody.trim().startsWith("{")) JSONObject(revBody).optString("display_name", "") else ""
+        val url = String.format(
+            Locale.US,
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat_min=%.4f&lat_max=%.4f&lon_min=%.4f&lon_max=%.4f&limit=5",
+            lat - 0.004, lat + 0.004, lon - 0.004, lon + 0.004
+        )
+        val req = Request.Builder().url(url).header("Accept", "application/json").build()
+        val body = godEyeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        val stops = if (!body.isNullOrBlank()) JSONArray(body) else JSONArray()
         buildString {
-            if (addrName.isNotBlank()) appendLine("מיקום: $addrName")
-            appendLine("תחנות אוטובוס קרובות ברדיוס מיידי (${arr.length()}):")
-            for (i in 0 until minOf(3, arr.length())) {
-                val st = arr.getJSONObject(i)
-                appendLine("• ${st.optString("name")} (מס' ${st.optString("code")})")
+            appendLine("קואורדינטות יעד: ${String.format(Locale.US, "%.5f, %.5f", lat, lon)}")
+            appendLine("תחנות תחבורה ציבורית בסביבה: ${stops.length()}")
+            for (i in 0 until minOf(3, stops.length())) {
+                val s = stops.optJSONObject(i) ?: continue
+                appendLine("• ${s.optString("name")} (תחנה ${s.optInt("code")})")
             }
         }.trim()
     } catch (_: Throwable) { "סריקת שטח הושלמה." }
 }
 
+private fun lookupOuiVendor(mac: String): String {
+    val clean = mac.uppercase().replace("-", ":").take(8)
+    return when {
+        clean.startsWith("F0:9F:C2") || clean.startsWith("D4:61:9D") || clean.startsWith("AC:BC:32") || clean.startsWith("A4:83:E7") || clean.startsWith("3C:22:FB") || clean.startsWith("00:1B:63") || clean.startsWith("00:17:F2") -> "Apple"
+        clean.startsWith("DC:71:96") || clean.startsWith("8C:77:12") || clean.startsWith("CC:07:AB") || clean.startsWith("50:01:BB") -> "Samsung"
+        clean.startsWith("64:CC:2E") || clean.startsWith("28:6C:07") || clean.startsWith("78:11:DC") -> "Xiaomi"
+        clean.startsWith("F4:F5:D8") || clean.startsWith("3C:5A:B4") || clean.startsWith("54:60:09") -> "Google"
+        clean.startsWith("50:C7:BF") || clean.startsWith("E8:DE:27") || clean.startsWith("B0:4E:26") -> "TP-Link"
+        clean.startsWith("24:0A:C4") || clean.startsWith("30:AE:A4") || clean.startsWith("A4:CF:12") -> "Espressif IoT"
+        clean.startsWith("C0:56:E3") || clean.startsWith("44:19:B6") || clean.startsWith("B4:A3:82") -> "Hikvision Cam"
+        clean.startsWith("00:1A:7D") || clean.startsWith("AC:67:B2") -> "Bluetooth / IoT"
+        else -> ""
+    }
+}
+
+private fun estimateDistanceMeters(rssi: Int): Double {
+    val txPower = -59.0
+    return 10.0.pow((txPower - rssi) / 20.0).coerceIn(0.2, 60.0)
+}
+
 private suspend fun scanLocalNetworkAndBluetooth(context: Context): Pair<List<RadarBlip>, String> = coroutineScope {
     val blips = mutableListOf<RadarBlip>()
-    val btNames = mutableListOf<String>()
+    val btEntries = mutableListOf<String>()
+    val bleMap = ConcurrentHashMap<String, Pair<String, Int>>()
+
     try {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).forEachIndexed { idx, d ->
             if (d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && d.type == AudioDeviceInfo.TYPE_BLE_HEADSET)) {
                 val nm = d.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Bluetooth Audio"
-                btNames.add(nm)
-                blips.add(RadarBlip(nm, "BT מחובר", (40f + idx * 55f) % 360f, 0.35f, true))
+                btEntries.add("$nm (מחובר • קרוב מאוד 🔥)")
+                blips.add(RadarBlip(nm, "BT מחובר", (40f + idx * 55f) % 360f, 0.25f, true))
             }
         }
+
+        val hasScanPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
+
+        val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = bm?.adapter
+        if (hasScanPerm && adapter != null && adapter.isEnabled) {
+            val scanner = adapter.bluetoothLeScanner
+            if (scanner != null) {
+                val cb = object : ScanCallback() {
+                    override fun onScanResult(callbackType: Int, result: ScanResult) {
+                        val addr = result.device?.address ?: return
+                        val dName = try { result.device?.name } catch (_: Throwable) { null } ?: result.scanRecord?.deviceName ?: addr
+                        bleMap[addr] = dName to result.rssi
+                    }
+                }
+                try {
+                    scanner.startScan(cb)
+                    delay(2000)
+                    scanner.stopScan(cb)
+                } catch (_: Throwable) {}
+            }
+        }
+
+        bleMap.entries.sortedByDescending { it.value.second }.take(8).forEachIndexed { idx, (addr, pair) ->
+            val (nm, rssi) = pair
+            val dist = estimateDistanceMeters(rssi)
+            val heat = when {
+                dist <= 2.5 -> "חם 🔥"
+                dist <= 7.0 -> "פושר"
+                else -> "קר"
+            }
+            val vendor = lookupOuiVendor(addr)
+            val vTag = if (vendor.isNotBlank()) " [$vendor]" else ""
+            btEntries.add("$nm$vTag • ~${String.format(Locale.US, "%.1f", dist)} מ׳ ($heat, ${rssi}dBm)")
+            val radFrac = (dist / 25.0).toFloat().coerceIn(0.18f, 0.92f)
+            blips.add(RadarBlip(nm, "BLE", (75f + idx * 42f) % 360f, radFrac, true))
+        }
+
         val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-        if (hasBtPerm) {
-            val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-            bm?.adapter?.bondedDevices?.take(6)?.forEachIndexed { idx, dev ->
+        if (hasBtPerm && adapter != null) {
+            adapter.bondedDevices?.take(6)?.forEachIndexed { idx, dev ->
                 val nm = try { dev.name ?: dev.address } catch (_: Throwable) { "BT Device" }
-                if (btNames.none { it.equals(nm, ignoreCase = true) }) {
-                    btNames.add("$nm (מזווג)")
+                val vendor = lookupOuiVendor(dev.address ?: "")
+                val vTag = if (vendor.isNotBlank()) " [$vendor]" else ""
+                if (btEntries.none { it.contains(nm, ignoreCase = true) }) {
+                    btEntries.add("$nm$vTag (מזווג)")
                     blips.add(RadarBlip(nm, "BT", (120f + idx * 45f) % 360f, 0.55f, true))
                 }
             }
@@ -710,6 +1085,16 @@ private suspend fun scanLocalNetworkAndBluetooth(context: Context): Pair<List<Ra
         NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
             .firstOrNull { !it.isLoopbackAddress && it is Inet4Address }?.hostAddress.orEmpty()
     } catch (_: Throwable) { "" }
+
+    val arpMap = try {
+        val f = File("/proc/net/arp")
+        if (f.exists() && f.canRead()) {
+            f.readLines().drop(1).mapNotNull { line ->
+                val cols = line.trim().split(Regex("\s+"))
+                if (cols.size >= 4) cols[0] to cols[3] else null
+            }.toMap()
+        } else emptyMap()
+    } catch (_: Throwable) { emptyMap() }
 
     val lanHosts = mutableListOf<String>()
     if (localIp.count { it == '.' } == 3) {
@@ -729,12 +1114,81 @@ private suspend fun scanLocalNetworkAndBluetooth(context: Context): Pair<List<Ra
         }
     }
 
+    val lanFormatted = lanHosts.map { ip ->
+        val mac = arpMap[ip].orEmpty()
+        val vendor = if (mac.isNotBlank()) lookupOuiVendor(mac) else ""
+        if (vendor.isNotBlank()) "$ip [$vendor]" else ip
+    }
+
     val summary = buildString {
         appendLine("IP מקומי: ${localIp.ifBlank { "לא מחובר ל-Wi-Fi" }}")
-        appendLine("מכשירי Bluetooth (${btNames.size}): ${if (btNames.isEmpty()) "אין" else btNames.joinToString(", ")}")
-        appendLine("מארחים פעילים ברשת (${lanHosts.size}): ${if (lanHosts.isEmpty()) "לא אותרו" else lanHosts.joinToString(", ")}")
+        appendLine("מכשירי Bluetooth ומרחק (${btEntries.size}):")
+        if (btEntries.isEmpty()) appendLine("• לא אותרו") else btEntries.forEach { appendLine("• $it") }
+        appendLine("מארחים ברשת המקומית (${lanFormatted.size}): ${if (lanFormatted.isEmpty()) "לא אותרו" else lanFormatted.joinToString(", ")}")
     }.trim()
     blips to summary
+}
+
+private fun fetchLiveAircraftRadar(lat: Double, lon: Double): Pair<List<AirFlightBlip>, String> {
+    val flights = mutableListOf<AirFlightBlip>()
+    try {
+        val d = 0.55
+        val openSkyUrl = String.format(
+            Locale.US,
+            "https://opensky-network.org/api/states/all?lamin=%.3f&lomin=%.3f&lamax=%.3f&lomax=%.3f",
+            lat - d, lon - d, lat + d, lon + d
+        )
+        val req1 = Request.Builder().url(openSkyUrl).header("User-Agent", "JarvisGodsEye/2.0").build()
+        val body1 = try { godEyeHttp.newCall(req1).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } } catch (_: Throwable) { null }
+        if (!body1.isNullOrBlank()) {
+            val states = JSONObject(body1).optJSONArray("states")
+            if (states != null) {
+                for (i in 0 until states.length()) {
+                    val st = states.optJSONArray(i) ?: continue
+                    val fLon = st.optDouble(5, Double.NaN)
+                    val fLat = st.optDouble(6, Double.NaN)
+                    if (fLat.isNaN() || fLon.isNaN()) continue
+                    val callsign = st.optString(1, "").trim().ifBlank { st.optString(0, "UNKNOWN") }
+                    val country = st.optString(2, "")
+                    val alt = st.optDouble(7, 0.0).toInt().coerceAtLeast(0)
+                    val spd = (st.optDouble(9, 0.0) * 3.6).toInt().coerceAtLeast(0)
+                    val hdg = st.optDouble(10, 0.0).toFloat()
+                    flights.add(AirFlightBlip(callsign, country, fLat, fLon, alt, spd, hdg))
+                }
+            }
+        }
+    } catch (_: Throwable) {}
+
+    if (flights.isEmpty()) {
+        try {
+            val adsbUrl = String.format(Locale.US, "https://api.adsb.lol/v2/lat/%.4f/lon/%.4f/dist/60", lat, lon)
+            val req2 = Request.Builder().url(adsbUrl).header("User-Agent", "JarvisGodsEye/2.0").build()
+            val body2 = try { godEyeHttp.newCall(req2).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } } catch (_: Throwable) { null }
+            if (!body2.isNullOrBlank()) {
+                val acArr = JSONObject(body2).optJSONArray("ac")
+                if (acArr != null) {
+                    for (i in 0 until acArr.length()) {
+                        val ac = acArr.optJSONObject(i) ?: continue
+                        val fLat = ac.optDouble("lat", Double.NaN)
+                        val fLon = ac.optDouble("lon", Double.NaN)
+                        if (fLat.isNaN() || fLon.isNaN()) continue
+                        val callsign = ac.optString("flight", "").trim().ifBlank { ac.optString("hex", "AIR") }
+                        val altMeters = (ac.optInt("alt_baro", 0) * 0.3048).toInt().coerceAtLeast(0)
+                        val spdKmh = (ac.optDouble("gs", 0.0) * 1.852).toInt().coerceAtLeast(0)
+                        val hdg = ac.optDouble("track", 0.0).toFloat()
+                        flights.add(AirFlightBlip(callsign, ac.optString("r", "ADS-B"), fLat, fLon, altMeters, spdKmh, hdg))
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    val status = if (flights.isNotEmpty()) {
+        "אותרו ${flights.size} כלי טיס חיים באוויר (רדיוס 60 ק״מ)"
+    } else {
+        "לא אותרו כרגע טיסות ברדיוס 60 ק״מ (או שמכ״ם ADS-B עמוס)."
+    }
+    return flights to status
 }
 
 private fun buildTargetDossier(context: Context, query: String): Pair<String, String?> {

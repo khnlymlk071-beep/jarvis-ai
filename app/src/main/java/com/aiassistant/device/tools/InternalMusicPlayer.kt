@@ -369,9 +369,11 @@ object InternalMusicPlayer {
     }
 
     private fun playCurrent(context: Context): String {
+        val appCtx = context.applicationContext
         val track = playlist.getOrNull(currentIndex) ?: return "לא נמצא שיר."
         return try {
-            mediaPlayer?.release()
+            try { mediaPlayer?.stop() } catch (_: Throwable) {}
+            try { mediaPlayer?.release() } catch (_: Throwable) {}
             mediaPlayer = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -379,12 +381,29 @@ object InternalMusicPlayer {
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
-                setDataSource(context, Uri.parse("file://${track.path}"))
-                setOnCompletionListener {
-                    if (!isRepeatOne) {
-                        currentIndex = (currentIndex + 1) % playlist.size
+                try {
+                    setWakeMode(appCtx, android.os.PowerManager.PARTIAL_WAKE_LOCK)
+                } catch (_: Throwable) {}
+                try {
+                    setDataSource(track.path)
+                } catch (_: Throwable) {
+                    val contentUri = if (track.id > 0) {
+                        android.content.ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, track.id)
+                    } else {
+                        Uri.fromFile(java.io.File(track.path))
                     }
-                    playCurrent(context)
+                    setDataSource(appCtx, contentUri)
+                }
+                setOnErrorListener { _, _, _ ->
+                    true
+                }
+                setOnCompletionListener {
+                    if (playlist.isNotEmpty()) {
+                        if (!isRepeatOne) {
+                            currentIndex = (currentIndex + 1) % playlist.size
+                        }
+                        playCurrent(appCtx)
+                    }
                 }
                 prepare()
                 start()
