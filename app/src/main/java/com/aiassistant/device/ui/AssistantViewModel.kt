@@ -2339,9 +2339,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val key = prefs.getPrimaryApiKey()
         if (key.isBlank()) return Triple("נדרש מפתח Gemini API בהגדרות כדי לזהות שירים.", "", "")
         val parts = org.json.JSONArray()
-            .put(org.json.JSONObject().put("text", "האזן לקטע האודיו הזה בסגנון Shazam (זיהוי שירים). זהה במדויק את שם השיר, הזמר/אמן, וחפש בגוגל את הקישור הרשמי שלו ביוטיוב (YouTube). החזר בעברית תשובה קצרה וברורה, ובסוף הוסף שתי שורות בדיוק בפורמט:
-SONG: שם השיר - שם הזמר
-YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיוב מדויק)"))
+            .put(org.json.JSONObject().put("text", "האזן לקטע האודיו הזה בסגנון Shazam (זיהוי שירים). זהה במדויק את שם השיר, הזמר/אמן, וחפש בגוגל את הקישור הרשמי שלו ביוטיוב (YouTube). החזר בעברית תשובה קצרה וברורה, ובסוף הוסף שתי שורות בדיוק בפורמט:\nSONG: שם השיר - שם הזמר\nYT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיוב מדויק)"))
             .put(org.json.JSONObject().put("inlineData", org.json.JSONObject().put("mimeType", "audio/wav").put("data", wavBase64)))
         val contents = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("parts", parts))
         val searchTool = org.json.JSONArray().put(org.json.JSONObject().put("google_search", org.json.JSONObject()))
