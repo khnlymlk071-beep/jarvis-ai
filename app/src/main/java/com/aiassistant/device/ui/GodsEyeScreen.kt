@@ -744,8 +744,7 @@ private fun buildTargetDossier(context: Context, query: String): Pair<String, St
     try {
         val contacts = ContactsTool(context).searchContacts(query).optJSONArray("contacts")
         if (contacts != null && contacts.length() > 0) {
-            sb.appendLine("
-[אנשי קשר]")
+            sb.appendLine("\n[אנשי קשר]")
             for (i in 0 until minOf(3, contacts.length())) {
                 val c = contacts.getJSONObject(i)
                 sb.appendLine("• ${c.optString("name")} | טלפון: ${c.optString("phone")}")
@@ -772,8 +771,7 @@ private fun buildTargetDossier(context: Context, query: String): Pair<String, St
             }
         }
         if (matchedCalls.isNotEmpty()) {
-            sb.appendLine("
-[שיחות אחרונות]")
+            sb.appendLine("\n[שיחות אחרונות]")
             matchedCalls.take(4).forEach { sb.appendLine(it) }
         }
     } catch (_: Throwable) {}
@@ -792,8 +790,7 @@ private fun buildTargetDossier(context: Context, query: String): Pair<String, St
             }
         }
         if (matchedNotifs.isNotEmpty()) {
-            sb.appendLine("
-[התראות והודעות אחרונות]")
+            sb.appendLine("\n[התראות והודעות אחרונות]")
             matchedNotifs.take(4).forEach { sb.appendLine(it) }
         }
     } catch (_: Throwable) {}
@@ -811,15 +808,13 @@ private fun buildTargetDossier(context: Context, query: String): Pair<String, St
             }
         }
         if (matchedEv.isNotEmpty()) {
-            sb.appendLine("
-[יומן קרוב]")
+            sb.appendLine("\n[יומן קרוב]")
             matchedEv.take(3).forEach { sb.appendLine(it) }
         }
     } catch (_: Throwable) {}
 
     if (sb.lines().size <= 2) {
-        sb.appendLine("
-לא נמצאו רשומות מקומיות עבור '$query' (נסה שם מדויק יותר או אשר הרשאות אנשי קשר/יומן/שיחות).")
+        sb.appendLine("\nלא נמצאו רשומות מקומיות עבור '$query' (נסה שם מדויק יותר או אשר הרשאות אנשי קשר/יומן/שיחות).")
     }
     return sb.toString().trim() to foundAddress
 }
