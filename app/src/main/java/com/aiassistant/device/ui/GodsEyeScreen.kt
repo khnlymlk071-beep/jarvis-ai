@@ -300,7 +300,7 @@ fun GodsEyeScreen(
             val webDeferred = async(Dispatchers.IO) { viewModel.fetchGodsEyeWebIntel(q) }
             val localDeferred = async(Dispatchers.IO) { buildTargetDossier(context, q) }
             val (localReport, foundAddr) = localDeferred.await()
-            val webReport = webDeferred.await().trim()
+            val webReport = webDeferred.await().first.trim()
             val combined = buildString {
                 appendLine(localReport)
                 if (webReport.isNotBlank() && !webReport.contains("לא נמצאו תוצאות") && !webReport.contains("שגיאה")) {
@@ -1502,21 +1502,6 @@ private suspend fun buildTargetDossier(context: Context, query: String): Pair<St
 }
 
 
-private fun lookupOuiVendor(mac: String): String {
-    val p = mac.uppercase().take(8)
-    return when {
-        p.startsWith("00:17:F2") || p.startsWith("A4:83:E7") || p.startsWith("F0:18:98") || p.startsWith("DC:A9:04") -> "Apple"
-        p.startsWith("24:DF:6A") || p.startsWith("50:F0:D3") || p.startsWith("B4:3A:28") || p.startsWith("94:65:2D") -> "Samsung"
-        p.startsWith("64:CC:2E") || p.startsWith("F8:A4:5F") || p.startsWith("28:6C:07") -> "Xiaomi"
-        p.startsWith("3C:5A:B4") || p.startsWith("F4:F5:D8") || p.startsWith("54:60:09") -> "Google"
-        p.startsWith("04:5D:4B") || p.startsWith("CC:98:8B") -> "Sony"
-        p.startsWith("10:94:BB") || p.startsWith("B8:F6:53") -> "JBL/Harman"
-        p.startsWith("E4:5F:01") || p.startsWith("B8:27:EB") -> "RaspberryPi"
-        p.startsWith("24:0A:C4") || p.startsWith("30:AE:A4") -> "Espressif IoT"
-        p.startsWith("4C:FC:AA") -> "Tesla"
-        else -> p.take(8)
-    }
-}
 
 private fun lookupShelterSeconds(city: String): Int {
     val c = city.trim()
@@ -1626,7 +1611,7 @@ private fun fetchLiveSatellitesIntel(lat: Double, lon: Double): String {
                 val mm = o.optDouble("MEAN_MOTION", 15.5)
                 val inc = o.optDouble("INCLINATION", 51.6)
                 val periodMin = 1440.0 / mm.coerceAtLeast(1.0)
-                val altKm = (kotlin.math.pow(398600.4418 * kotlin.math.pow(periodMin * 60.0 / (2.0 * Math.PI), 2.0), 1.0 / 3.0) - 6371.0).toInt()
+                val altKm = (Math.pow(398600.4418 * Math.pow(periodMin * 60.0 / (2.0 * Math.PI), 2.0), 1.0 / 3.0) - 6371.0).toInt()
                 sb.appendLine("• $name | גובה ~${altKm} ק״מ | נטייה ${String.format("%.1f", inc)}° | ${String.format("%.1f", mm)} הקפות/יום")
             }
         }
