@@ -124,9 +124,9 @@ fun MapsTransitScreen(
     var userLon by remember { mutableStateOf(35.2137) }
     var destPin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var routePolyline by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
-    var mapZoom by remember { mutableIntStateOf(19) }
+    var mapZoom by remember { mutableIntStateOf(18) }
     var is3dMode by remember { mutableStateOf(true) }
-    var isSatellite by remember { mutableStateOf(true) }
+    var isSatellite by remember { mutableStateOf(false) }
 
     var originText by remember { mutableStateOf("המיקום שלי") }
     var destText by remember { mutableStateOf("") }
@@ -359,7 +359,7 @@ fun MapsTransitScreen(
                 zoom = mapZoom,
                 destPin = destPin,
                 routePoints = routePolyline,
-                liveNavBanner = if (isLiveNav) (navSteps.firstOrNull() ?: "ניווט חי פעיל — עקוב אחר המסלול") else null,
+                liveNavBanner = navSteps.firstOrNull() ?: if (isLiveNav) "ניווט חי פעיל — עקוב אחר המסלול" else null,
                 is3dMode = is3dMode,
                 isSatellite = isSatellite,
                 onToggle3d = { is3dMode = !is3dMode },
@@ -833,13 +833,13 @@ private fun NativeComposeMap(
                     jobs.add(async {
                         val urls = if (isSatellite) {
                             listOf(
-                                "https://mt1.google.com/vt/lyrs=y&hl=iw&x=$tx&y=$ty&z=$zoom",
+                                "https://mt1.google.com/vt/lyrs=y&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom",
                                 "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$zoom/$ty/$tx",
-                                "https://mt1.google.com/vt/lyrs=s&hl=iw&x=$tx&y=$ty&z=$zoom"
+                                "https://mt1.google.com/vt/lyrs=s&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom"
                             )
                         } else {
                             listOf(
-                                "https://mt1.google.com/vt/lyrs=m&hl=iw&x=$tx&y=$ty&z=$zoom",
+                                "https://mt1.google.com/vt/lyrs=m&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom",
                                 "https://a.basemaps.cartocdn.com/rastertiles/voyager/$zoom/$tx/$ty.png",
                                 "https://tile.openstreetmap.org/$zoom/$tx/$ty.png"
                             )

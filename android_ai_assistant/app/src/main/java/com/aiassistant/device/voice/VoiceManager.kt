@@ -223,7 +223,7 @@ class VoiceManager(context: Context) {
                         if (second != null) {
                             withContext(Dispatchers.Main) { playMp3File(second) { wrappedDone() } }
                         } else {
-                            withContext(Dispatchers.Main) { wrappedDone() }
+                            withContext(Dispatchers.Main) { speakWithAndroidTts(restText, wrappedDone) }
                         }
                     } else {
                         withContext(Dispatchers.Main) { speakWithAndroidTts(text, wrappedDone) }
@@ -428,7 +428,6 @@ class VoiceManager(context: Context) {
     fun routeToExternalSpeaker(forceSpeaker: Boolean = false) {
         try {
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            // Always release SCO / communication-device lock before playback so BT A2DP or External Speaker works at full volume
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                 am.clearCommunicationDevice()
             }
@@ -439,13 +438,33 @@ class VoiceManager(context: Context) {
             if (am.mode != android.media.AudioManager.MODE_NORMAL) {
                 am.mode = android.media.AudioManager.MODE_NORMAL
             }
-            if (forceSpeaker) {
+            val btConnected = isBluetoothHeadsetConnected(appContext)
+            if (forceSpeaker || !btConnected) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    val spk = am.availableCommunicationDevices.firstOrNull {
+                        it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    }
+                    if (spk != null) {
+                        am.setCommunicationDevice(spk)
+                    }
+                }
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = true
             } else {
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = false
             }
+            val curVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            if (curVol <= 1 && maxVol > 2) {
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (maxVol * 0.75).toInt(), 0)
+            }
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(
+                null,
+                android.media.AudioManager.STREAM_MUSIC,
+                android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            )
         } catch (_: Throwable) {}
     }
 

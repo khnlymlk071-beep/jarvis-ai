@@ -876,7 +876,7 @@ private fun GodsEyeSatelliteCanvas(lat: Double, lon: Double, zoom: Int, pulse: F
                         val cached = godEyeTileCache.get(key)
                         if (cached != null) return@async key to cached
                         val urls = listOf(
-                            "https://mt1.google.com/vt/lyrs=y&hl=iw&x=$tx&y=$ty&z=$zoom",
+                            "https://mt1.google.com/vt/lyrs=y&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom",
                             "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$zoom/$ty/$tx"
                         )
                         for (url in urls) {
