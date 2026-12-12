@@ -1533,7 +1533,7 @@ private fun reverseGeocodeCity(lat: Double, lon: Double): String {
     return try {
         val url = "https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lon&format=json&accept-language=he"
         val req = okhttp3.Request.Builder().url(url).header("User-Agent", "JarvisAndroidHUD/58").build()
-        val body = godEyeHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        val body = godEyeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
         val addr = org.json.JSONObject(body).optJSONObject("address") ?: return ""
         addr.optString("city").ifBlank { addr.optString("town") }.ifBlank { addr.optString("village") }
     } catch (_: Throwable) { "" }
@@ -1551,7 +1551,7 @@ private fun fetchPikudHaOrefAndTzevaAdom(city: String, shelterSec: Int): Triple<
             .header("X-Requested-With", "XMLHttpRequest")
             .header("User-Agent", "Mozilla/5.0")
             .build()
-        val raw = godEyeHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        val raw = godEyeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
         val clean = raw.replace("﻿", "").trim()
         if (clean.startsWith("{")) {
             val obj = org.json.JSONObject(clean)
@@ -1584,7 +1584,7 @@ private fun fetchPikudHaOrefAndTzevaAdom(city: String, shelterSec: Int): Triple<
             .url("https://api.tzevaadom.co.il/alerts-history")
             .header("User-Agent", "JarvisAndroidHUD/58")
             .build()
-        val raw = godEyeHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        val raw = godEyeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
         if (raw.startsWith("[")) {
             val arr = org.json.JSONArray(raw)
             for (i in 0 until minOf(12, arr.length())) {
@@ -1616,7 +1616,7 @@ private fun fetchLiveSatellitesIntel(lat: Double, lon: Double): String {
             .url("https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=JSON")
             .header("User-Agent", "JarvisAndroidHUD/58")
             .build()
-        val stRaw = godEyeHttpClient.newCall(stReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        val stRaw = godEyeHttp.newCall(stReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
         if (stRaw.startsWith("[")) {
             val arr = org.json.JSONArray(stRaw)
             sb.appendLine("\n[תחנות חלל]")
@@ -1637,7 +1637,7 @@ private fun fetchLiveSatellitesIntel(lat: Double, lon: Double): String {
             .url("https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=JSON")
             .header("User-Agent", "JarvisAndroidHUD/58")
             .build()
-        val slRaw = godEyeHttpClient.newCall(slReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        val slRaw = godEyeHttp.newCall(slReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
         if (slRaw.startsWith("[")) {
             val arr = org.json.JSONArray(slRaw)
             sb.appendLine("\n[מערך Starlink פעיל (${arr.length()} לוויינים במסלול)]")
