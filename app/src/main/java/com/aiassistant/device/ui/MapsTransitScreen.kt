@@ -251,18 +251,22 @@ fun MapsTransitScreen(
         if (pendingNavDest.isNotBlank()) {
             val target = pendingNavDest
             viewModel.navDestRequest.value = ""
-            subTab = 0
+            innerTab = 0
             destText = target
             routeResult = "מחשב מסלול וויז מובנה אל $target..."
             val res = withContext(Dispatchers.IO) {
-                computeNavigationRoute(originText, target, userLat, userLon, isWalking = false, arrivalTimeText)
+                calculateSmartRoute(userLat, userLon, originText, target, arrivalTimeText, isWalking = false)
             }
             routeResult = res.summary
             navSteps = res.steps
             if (res.polyline.isNotEmpty()) {
                 routePolyline = res.polyline
                 destPin = res.end
-                mapZoom = estimateZoom(res.start, res.end)
+                if (res.start != null && res.end != null) {
+                    myLat = (res.start.first + res.end.first) / 2.0
+                    myLon = (res.start.second + res.end.second) / 2.0
+                    mapZoom = estimateZoom(res.start, res.end)
+                }
                 isLiveNav = true
                 if (res.steps.isNotEmpty()) {
                     viewModel.voiceManager.speak(res.steps.first(), instantLocal = true)
