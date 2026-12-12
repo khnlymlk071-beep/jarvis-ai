@@ -81,9 +81,25 @@ class JarvisOverlayService : Service() {
             setPadding((9 * d).toInt(), (2 * d).toInt(), (9 * d).toInt(), (2 * d).toInt())
         }
 
+        val spacer2 = View(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams((5 * d).toInt(), 1)
+        }
+
+        val shazamBtn = TextView(this).apply {
+            text = "שזם"
+            setTextColor(Color.parseColor("#FF40C4FF"))
+            textSize = 11f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = makePillBg("#FF40C4FF")
+            setPadding((9 * d).toInt(), (2 * d).toInt(), (9 * d).toInt(), (2 * d).toInt())
+        }
+
         pillsRow.addView(botBtn)
         pillsRow.addView(spacer)
         pillsRow.addView(musicBtn)
+        pillsRow.addView(spacer2)
+        pillsRow.addView(shazamBtn)
 
         inputBar = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL
@@ -227,6 +243,14 @@ class JarvisOverlayService : Service() {
         attachDrag(musicBtn) {
             com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(applicationContext)
         }
+        attachDrag(shazamBtn) {
+            val shazamIntent = Intent(applicationContext, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("open_tab", 8)
+                putExtra("shazam_auto_start", true)
+            }
+            startActivity(shazamIntent)
+        }
 
         windowManager.addView(rootContainer, overlayParams)
     }
@@ -247,6 +271,16 @@ class QuickCommandReceiver : BroadcastReceiver() {
             val appCtx = context.applicationContext
             val msg = com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(appCtx)
             showPersistentQuickNotification(appCtx, msg.take(90))
+            return
+        }
+        if (intent?.action == ACTION_QUICK_SHAZAM) {
+            val appCtx = context.applicationContext
+            val shazamIntent = Intent(appCtx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("open_tab", 8)
+                putExtra("shazam_auto_start", true)
+            }
+            appCtx.startActivity(shazamIntent)
             return
         }
         val results = intent?.let { androidx.core.app.RemoteInput.getResultsFromIntent(it) }
@@ -339,6 +373,7 @@ class QuickCommandReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_QUICK_CMD = "com.aiassistant.device.ACTION_QUICK_COMMAND"
         const val ACTION_QUICK_MUSIC = "com.aiassistant.device.ACTION_QUICK_MUSIC"
+        const val ACTION_QUICK_SHAZAM = "com.aiassistant.device.ACTION_QUICK_SHAZAM"
         const val CHANNEL_ID = JarvisBackgroundService.CHANNEL_ID
         const val NOTIF_ID = JarvisBackgroundService.NOTIF_ID
         const val KEY_QUICK_CMD = "jarvis_quick_cmd"
@@ -380,7 +415,23 @@ class QuickCommandReceiver : BroadcastReceiver() {
             ).build()
         }
 
-        fun showPersistentQuickNotification(context: Context, statusText: String = "מאזין ברקע — לחץ 'כתוב לג'רוויס' להקלדה מכל מסך") {
+        fun buildQuickShazamAction(context: Context): androidx.core.app.NotificationCompat.Action {
+            val shazamIntent = Intent(context, QuickCommandReceiver::class.java).apply {
+                action = ACTION_QUICK_SHAZAM
+                setPackage(context.packageName)
+            }
+            val shazamPi = android.app.PendingIntent.getBroadcast(
+                context, 4208, shazamIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            return androidx.core.app.NotificationCompat.Action.Builder(
+                android.R.drawable.ic_btn_speak_now,
+                "שזם",
+                shazamPi
+            ).build()
+        }
+
+        fun showPersistentQuickNotification(context: Context, statusText: String = "") {
             try {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
                 nm.cancel(4205)
@@ -397,17 +448,19 @@ class QuickCommandReceiver : BroadcastReceiver() {
                     context, 4206, openIntent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                 )
-                val notif = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
+                val builder = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
                     .setContentTitle("J.A.R.V.I.S.")
-                    .setContentText(statusText)
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                     .setContentIntent(openPi)
                     .addAction(buildQuickReplyAction(context))
                     .addAction(buildQuickMusicAction(context))
+                    .addAction(buildQuickShazamAction(context))
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
-                    .build()
-                nm.notify(NOTIF_ID, notif)
+                if (statusText.isNotBlank()) {
+                    builder.setContentText(statusText)
+                }
+                nm.notify(NOTIF_ID, builder.build())
             } catch (_: Throwable) {}
         }
     }

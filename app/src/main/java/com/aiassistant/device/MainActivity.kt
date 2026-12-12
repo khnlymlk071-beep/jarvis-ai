@@ -85,6 +85,13 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Intent.ACTION_ASSIST) {
             viewModel.activateFromSystemAssist()
         }
+        val openTab = intent?.getIntExtra("open_tab", -1) ?: -1
+        if (openTab >= 0) {
+            viewModel.requestedTab.value = openTab
+        }
+        if (intent?.getBooleanExtra("shazam_auto_start", false) == true) {
+            viewModel.shazamAutoStart.value = true
+        }
     }
 }
 

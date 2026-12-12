@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -145,6 +147,7 @@ fun MapsTransitScreen(
     var busResult by remember { mutableStateOf("") }
 
     var gpsAccuracyMeters by remember { mutableStateOf<Int?>(null) }
+    var speedKmh by remember { mutableIntStateOf(0) }
     var hasGpsLock by remember { mutableStateOf(false) }
     var activeLocationListener by remember { mutableStateOf<android.location.LocationListener?>(null) }
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -162,6 +165,7 @@ fun MapsTransitScreen(
 
     @SuppressLint("MissingPermission")
     fun applyBestLocation(loc: android.location.Location) {
+        speedKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).toInt().coerceAtLeast(0) else 0
         val curAcc = gpsAccuracyMeters
         if (curAcc == null || loc.accuracy <= curAcc + 15f || loc.provider == LocationManager.GPS_PROVIDER) {
             myLat = loc.latitude
@@ -367,6 +371,7 @@ fun MapsTransitScreen(
                 liveNavBanner = navSteps.firstOrNull() ?: if (isLiveNav) "ניווט חי פעיל — עקוב אחר המסלול" else null,
                 is3dMode = is3dMode,
                 isSatellite = isSatellite,
+                speedKmh = speedKmh,
                 onToggle3d = { is3dMode = !is3dMode },
                 onToggleSatellite = { isSatellite = !isSatellite },
                 onPan = { dLat, dLon ->
@@ -792,6 +797,7 @@ private fun NativeComposeMap(
     liveNavBanner: String? = null,
     is3dMode: Boolean,
     isSatellite: Boolean,
+    speedKmh: Int = 0,
     onToggle3d: () -> Unit,
     onToggleSatellite: () -> Unit,
     onPan: (Double, Double) -> Unit,
@@ -953,7 +959,7 @@ private fun NativeComposeMap(
                     drawImage(
                         image = img,
                         dstOffset = IntOffset(px, py),
-                        dstSize = IntSize(tileSize.toInt() + 1, tileSize.toInt() + 1),
+                        dstSize = IntSize(tileSize.toInt() + 1, tileSize.toInt() + 1), filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                         colorFilter = null
                     )
                 }
@@ -1005,22 +1011,57 @@ private fun NativeComposeMap(
 
 
 
-        // Live Turn-by-Turn Waze-Style HUD Banner
+        // Live Turn-by-Turn Waze-Style Top Instruction Bar
         if (!liveNavBanner.isNullOrBlank()) {
             androidx.compose.material3.Surface(
-                color = Color(0xE605162B),
-                shape = RoundedCornerShape(12.dp),
+                color = Color(0xF0182635),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 8.dp, start = 12.dp, end = 12.dp)
-                    .border(1.5.dp, Color(0xFF00E5FF), RoundedCornerShape(12.dp))
+                    .padding(top = 8.dp, start = 10.dp, end = 10.dp)
+                    .border(1.5.dp, Color(0xFF33CCFF), RoundedCornerShape(14.dp))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Navigation, contentDescription = null, tint = Color(0xFF00E676), modifier = Modifier.size(20.dp))
+                    Text(
+                        text = liveNavBanner,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Waze-Style Circular Speedometer (Bottom-End)
+        androidx.compose.material3.Surface(
+            color = Color(0xE6101B2D),
+            shape = CircleShape,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(10.dp)
+                .size(56.dp)
+                .border(2.dp, Color(0xFF33CCFF), CircleShape)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
-                    text = "🧭 $liveNavBanner",
+                    text = "$speedKmh",
                     color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "קמ״ש",
+                    color = Color(0xFF90CAF9),
+                    style = MaterialTheme.typography.labelSmall
                 )
             }
         }

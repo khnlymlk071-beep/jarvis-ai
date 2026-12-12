@@ -56,6 +56,9 @@ class JarvisBackgroundService : Service() {
         }
         voiceManager = VoiceManager(this)
         VoiceManager.ensureMicReady(this)
+        if (android.provider.Settings.canDrawOverlays(this)) {
+            try { startService(Intent(this, JarvisOverlayService::class.java)) } catch (_: Throwable) {}
+        }
         startScreenOffLoop()
     }
 
@@ -208,11 +211,11 @@ class JarvisBackgroundService : Service() {
         val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("J.A.R.V.I.S.")
-            .setContentText("בוט מהיר ומוזיקה")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pi)
             .addAction(QuickCommandReceiver.buildQuickReplyAction(this))
             .addAction(QuickCommandReceiver.buildQuickMusicAction(this))
+            .addAction(QuickCommandReceiver.buildQuickShazamAction(this))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
