@@ -135,31 +135,12 @@ class VoiceManager(context: Context) {
             try {
                 val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    val btMic = am.availableCommunicationDevices.firstOrNull {
-                        it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                            it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
-                    }
-                    if (btMic != null) {
-                        am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-                        am.setCommunicationDevice(btMic)
-                        return
-                    } else {
-                        am.clearCommunicationDevice()
-                    }
+                    try { am.clearCommunicationDevice() } catch (_: Throwable) {}
                 } else {
-                    val hasBt = isBluetoothHeadsetConnected(context)
-                    if (hasBt) {
-                        am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-                        @Suppress("DEPRECATION")
-                        am.startBluetoothSco()
-                        @Suppress("DEPRECATION")
-                        am.isBluetoothScoOn = true
-                        return
-                    }
                     @Suppress("DEPRECATION")
                     am.isBluetoothScoOn = false
                     @Suppress("DEPRECATION")
-                    am.stopBluetoothSco()
+                    try { am.stopBluetoothSco() } catch (_: Throwable) {}
                 }
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = false

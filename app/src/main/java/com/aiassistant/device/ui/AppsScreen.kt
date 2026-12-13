@@ -64,7 +64,7 @@ fun AppsScreen(
     onOpenMapsHub: () -> Unit,
     onOpenFileManager: () -> Unit,
     onOpenMusicPlayer: () -> Unit,
-    onOpenGodsEye: () -> Unit,
+    onOpenNearbyFood: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -72,6 +72,23 @@ fun AppsScreen(
     var chatTarget by remember { mutableStateOf("") }
     var chatMessage by remember { mutableStateOf("") }
     var chatStatus by remember { mutableStateOf("") }
+    var arVisionResult by remember { mutableStateOf("") }
+    val appScope = rememberCoroutineScope()
+    val arCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
+        if (bmp != null) {
+            arVisionResult = "סורק פריים במצלמה חיה..."
+            appScope.launch {
+                val out = java.io.ByteArrayOutputStream()
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                val b64 = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+                val analysis = viewModel.analyzeImageWithGodsEye(b64)
+                arVisionResult = analysis
+                if (!analysis.startsWith("שגיאה") && !analysis.startsWith("נדרש")) {
+                    viewModel.voiceManager.speak(analysis.take(220), instantLocal = true)
+                }
+            }
+        }
+    }
     val recentNotifs = remember {
         val arr = AssistantNotificationListenerService.getRecentNotifications(8).optJSONArray("notifications")
         buildList {
@@ -101,11 +118,11 @@ fun AppsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 0. God's Eye Tactical Command Card
+            // 0. Nearby Food & Kashrut Card (replaces God's Eye UI; security alerts run silently in background)
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF0A2033)),
-                modifier = Modifier.fillMaxWidth().clickable { onOpenGodsEye() }
+                colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF14241A)),
+                modifier = Modifier.fillMaxWidth().clickable { onOpenNearbyFood() }
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp).fillMaxWidth(),
@@ -113,14 +130,14 @@ fun AppsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Visibility, contentDescription = null, tint = androidx.compose.ui.graphics.Color(0xFF00E5FF))
+                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = androidx.compose.ui.graphics.Color(0xFF00E676))
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("עין אלוהים • GOD'S EYE", style = MaterialTheme.typography.titleMedium, color = androidx.compose.ui.graphics.Color(0xFF00E5FF))
-                            Text("צלילת לוויין, מצלמת HUD, רדאר רשת/BT ותיק מודיעין", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("אוכל קרוב וכשרות", style = MaterialTheme.typography.titleMedium, color = androidx.compose.ui.graphics.Color(0xFF00E676))
+                            Text("חלבי / בשרי / כשרות סביבך + מסלול הליכה, וייז או 3 אוטובוסים", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    FilledTonalButton(onClick = onOpenGodsEye) { Text("הפעל") }
+                    FilledTonalButton(onClick = onOpenNearbyFood) { Text("חפש") }
                 }
             }
 
@@ -182,6 +199,23 @@ fun AppsScreen(
                 }
                 AppTileCard("Play Store", "חנות", Icons.Default.Shop, Modifier.weight(1f)) {
                     viewModel.sendMessage("פתח Google Play")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                AppTileCard("רדאר מצלמה (AR)", "תרגום/כשרות/זיהוי", Icons.Default.Search, Modifier.weight(1f)) {
+                    arCameraLauncher.launch(null)
+                }
+                AppTileCard("תסתכל רגע", "ניתוח מסך בלחיצה", Icons.Default.Visibility, Modifier.weight(1f)) {
+                    viewModel.sendMessage("תסתכל רגע על המסך שלי (capture_screen_visual / read_screen) ונתח או סכם בקצרה.")
+                    onNavigateToChat()
+                }
+            }
+            if (arVisionResult.isNotBlank()) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Text(arVisionResult, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {

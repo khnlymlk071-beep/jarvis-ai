@@ -190,7 +190,7 @@ class JarvisOverlayService : Service() {
             inputField.setText("")
             setInputVisible(false)
             val activeVm = com.aiassistant.device.ui.AssistantViewModel.activeInstance?.get()
-            if (activeVm != null && !activeVm.isRunning.value) {
+            if (activeVm != null && !activeVm.isRunning.value && MainActivity.isAppInForeground) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post { activeVm.sendMessage(cmd) }
             } else {
                 CoroutineScope(Dispatchers.IO).launch {
@@ -288,13 +288,11 @@ class QuickCommandReceiver : BroadcastReceiver() {
         }
         if (intent?.action == ACTION_QUICK_BOT_OPEN) {
             val appCtx = context.applicationContext
-            if (android.provider.Settings.canDrawOverlays(appCtx)) {
-                try {
-                    appCtx.startService(Intent(appCtx, JarvisOverlayService::class.java).putExtra("open_input", true))
-                } catch (_: Throwable) {}
-            } else {
-                appCtx.startActivity(Intent(appCtx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val botIntent = Intent(appCtx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("open_tab", 0)
             }
+            appCtx.startActivity(botIntent)
             return
         }
         if (intent?.action == ACTION_QUICK_SHAZAM) {
@@ -510,6 +508,7 @@ class QuickCommandReceiver : BroadcastReceiver() {
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                     .setCustomContentView(rv)
                     .setCustomBigContentView(rv)
+                    .addAction(buildQuickReplyAction(context))
                     .setContentIntent(openPi)
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)

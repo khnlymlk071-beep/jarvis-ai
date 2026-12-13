@@ -150,7 +150,11 @@ fun ShazamScreen(
         identifiedYtUrl = ytUrl
         if (songQuery.isNotBlank()) {
             history = (listOf(songQuery to ytUrl) + history).distinctBy { it.first }.take(8)
-            viewModel.voiceManager.speak("זיהיתי: $songQuery", instantLocal = true)
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val musicActive = com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow || (am?.isMusicActive == true)
+            if (!musicActive) {
+                viewModel.voiceManager.speak("זיהיתי: $songQuery", instantLocal = true)
+            }
         }
     }
 

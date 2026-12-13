@@ -56,10 +56,9 @@ class JarvisBackgroundService : Service() {
         }
         voiceManager = VoiceManager(this)
         VoiceManager.ensureMicReady(this)
-        if (android.provider.Settings.canDrawOverlays(this)) {
-            try { startService(Intent(this, JarvisOverlayService::class.java)) } catch (_: Throwable) {}
-        }
+        try { stopService(Intent(this, JarvisOverlayService::class.java)) } catch (_: Throwable) {}
         startScreenOffLoop()
+        startRedAlertMonitor()
     }
 
     private fun startScreenOffLoop() {
@@ -206,6 +205,101 @@ class JarvisBackgroundService : Service() {
         }
     }
 
+
+    private fun startRedAlertMonitor() {
+        serviceScope.launch(Dispatchers.IO) {
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            var cachedCity = "בני ברק"
+            var lastCityCheck = 0L
+            val seenAlerts = HashSet<String>()
+            while (isActive) {
+                try {
+                    val now = System.currentTimeMillis()
+                    if (now - lastCityCheck > 20 * 60 * 1000L) {
+                        lastCityCheck = now
+                        val locTool = com.aiassistant.device.tools.LocationTool(this@JarvisBackgroundService)
+                        val locJson = locTool.getCurrentLocation()
+                        val lat = locJson.optDouble("latitude", Double.NaN)
+                        val lon = locJson.optDouble("longitude", Double.NaN)
+                        if (!lat.isNaN() && !lon.isNaN()) {
+                            val revUrl = "https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lon&format=json&accept-language=he"
+                            val revReq = okhttp3.Request.Builder().url(revUrl).header("User-Agent", "JarvisAI/1.0").build()
+                            client.newCall(revReq).execute().use { r ->
+                                if (r.isSuccessful) {
+                                    val addr = org.json.JSONObject(r.body?.string().orEmpty()).optJSONObject("address")
+                                    val c = addr?.optString("city")?.ifBlank { addr.optString("town") }?.ifBlank { addr.optString("village") }.orEmpty()
+                                    if (c.isNotBlank()) cachedCity = c
+                                }
+                            }
+                        }
+                    }
+
+                    val orefReq = okhttp3.Request.Builder()
+                        .url("https://www.oref.org.il/WarningMessages/alert/alerts.json")
+                        .header("Referer", "https://www.oref.org.il/")
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .header("User-Agent", "Mozilla/5.0")
+                        .build()
+                    val orefRaw = try {
+                        client.newCall(orefReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+                    } catch (_: Throwable) { "" }
+                    val clean = orefRaw.replace("﻿", "").trim()
+                    if (clean.startsWith("{")) {
+                        val obj = org.json.JSONObject(clean)
+                        val id = obj.optString("id", "")
+                        val cat = obj.optString("cat", "")
+                        val title = obj.optString("title", "")
+                        val dataArr = obj.optJSONArray("data")
+                        val areas = mutableListOf<String>()
+                        if (dataArr != null) {
+                            for (i in 0 until dataArr.length()) areas.add(dataArr.optString(i))
+                        }
+                        val matchesCity = areas.any { it.contains(cachedCity) || cachedCity.contains(it) || it.contains("כל הארץ") }
+                        if (matchesCity && id.isNotBlank() && !seenAlerts.contains(id)) {
+                            seenAlerts.add(id)
+                            if (seenAlerts.size > 40) seenAlerts.clear()
+                            val spokenMsg = when (cat) {
+                                "14" -> "התרעה מוקדמת של פיקוד העורף ב$cachedCity: צפי לאזעקה בדקות הקרובות. היערך לכניסה למרחב מוגן."
+                                "13" -> "פיקוד העורף ב$cachedCity: האירוע הסתיים, ניתן לצאת מהמרחב המוגן."
+                                else -> "צבע אדום ב$cachedCity! $title. היכנס למרחב מוגן מיד."
+                            }
+                            postUrgentSecurityNotification(title.ifBlank { "התרעת פיקוד העורף ($cachedCity)" }, spokenMsg)
+                            val done = CompletableDeferred<Unit>()
+                            voiceManager.speak(spokenMsg, instantLocal = true) { done.complete(Unit) }
+                            kotlinx.coroutines.withTimeoutOrNull(10_000L) { done.await() }
+                        }
+                    }
+                } catch (_: Throwable) {}
+                delay(15_000L)
+            }
+        }
+    }
+
+    private fun postUrgentSecurityNotification(title: String, body: String) {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            val chId = "jarvis_security_alert"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(chId, "התרעות ביטחון", NotificationManager.IMPORTANCE_HIGH)
+                nm.createNotificationChannel(ch)
+            }
+            val pi = PendingIntent.getActivity(this, 4299, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val notif = NotificationCompat.Builder(this, chId)
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(4299, notif)
+        } catch (_: Throwable) {}
+    }
+
     private fun buildNotification(): Notification {
         val intent = Intent(this, MainActivity::class.java)
         val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
@@ -215,6 +309,7 @@ class JarvisBackgroundService : Service() {
             .setCustomContentView(rv)
             .setCustomBigContentView(rv)
             .setContentIntent(pi)
+            .addAction(QuickCommandReceiver.buildQuickReplyAction(this))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()

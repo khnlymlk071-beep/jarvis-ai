@@ -9,7 +9,11 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
@@ -42,6 +46,20 @@ import com.aiassistant.device.ui.SettingsScreen
 import com.aiassistant.device.ui.theme.AndroidAIAssistantTheme
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        @Volatile
+        var isAppInForeground: Boolean = false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isAppInForeground = true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        isAppInForeground = false
+    }
     private val viewModel: AssistantViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -195,13 +213,13 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
         }
         when (selectedTab) {
             0 -> ChatScreen(viewModel = viewModel, modifier = modifier)
-            1 -> AppsScreen(viewModel = viewModel, onNavigateToChat = { selectedTab = 0 }, onOpenMapsHub = { selectedTab = 4 }, onOpenFileManager = { selectedTab = 5 }, onOpenMusicPlayer = { selectedTab = 6 }, onOpenGodsEye = { selectedTab = 7 }, modifier = modifier)
+            1 -> AppsScreen(viewModel = viewModel, onNavigateToChat = { selectedTab = 0 }, onOpenMapsHub = { selectedTab = 4 }, onOpenFileManager = { selectedTab = 5 }, onOpenMusicPlayer = { selectedTab = 6 }, onOpenNearbyFood = { viewModel.requestedMapSubTab.value = 3; selectedTab = 4 }, modifier = modifier)
             2 -> PermissionsScreen(modifier = modifier)
             3 -> SettingsScreen(viewModel = viewModel, modifier = modifier)
             4 -> MapsTransitScreen(viewModel = viewModel, onBack = { selectedTab = 1 }, modifier = modifier)
             5 -> FileManagerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
             6 -> MusicPlayerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
-            7 -> GodsEyeScreen(viewModel = viewModel, onBack = { selectedTab = 1 }, modifier = modifier)
+            7 -> MapsTransitScreen(viewModel = viewModel, onBack = { selectedTab = 1 }, modifier = modifier)
             8 -> ShazamScreen(viewModel = viewModel, modifier = modifier)
         }
     }

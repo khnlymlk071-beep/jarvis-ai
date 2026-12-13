@@ -210,8 +210,12 @@ object InternalMusicPlayer {
                     .build()
             )
             setCallback(object : android.media.session.MediaSession.Callback() {
-                override fun onPlay() { handleMediaKey(appCtx, android.view.KeyEvent.KEYCODE_MEDIA_PLAY) }
-                override fun onPause() { handleMediaKey(appCtx, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE) }
+                override fun onPlay() {
+                    if (!isPlayingNow) resume(appCtx)
+                }
+                override fun onPause() {
+                    if (isPlayingNow) pause(appCtx)
+                }
                 override fun onStop() { stop(appCtx) }
                 override fun onSkipToNext() { next(appCtx) }
                 override fun onSkipToPrevious() { previous(appCtx) }
@@ -237,12 +241,18 @@ object InternalMusicPlayer {
             android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { next(appCtx); return true }
             android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { previous(appCtx); return true }
             android.view.KeyEvent.KEYCODE_MEDIA_STOP -> { stop(appCtx); return true }
-            android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
-            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                if (!isPlayingNow) resume(appCtx)
+                return true
+            }
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (isPlayingNow) pause(appCtx)
+                return true
+            }
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
                 val now = System.currentTimeMillis()
-                if (now - lastHeadsetTapMs < 580L) headsetTapCount++ else headsetTapCount = 1
+                if (now - lastHeadsetTapMs < 420L) headsetTapCount++ else headsetTapCount = 1
                 lastHeadsetTapMs = now
                 headsetRunnable?.let { headsetHandler.removeCallbacks(it) }
                 val r = Runnable {
@@ -254,7 +264,7 @@ object InternalMusicPlayer {
                     headsetTapCount = 0
                 }
                 headsetRunnable = r
-                headsetHandler.postDelayed(r, 480L)
+                headsetHandler.postDelayed(r, 320L)
                 return true
             }
         }
@@ -265,6 +275,14 @@ object InternalMusicPlayer {
         try {
             if (state == android.media.session.PlaybackState.STATE_PLAYING) {
                 val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                try {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) am.clearCommunicationDevice()
+                    else {
+                        @Suppress("DEPRECATION")
+                        am.stopBluetoothSco()
+                    }
+                    if (am.mode != android.media.AudioManager.MODE_NORMAL) am.mode = android.media.AudioManager.MODE_NORMAL
+                } catch (_: Throwable) {}
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                     val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
                         .setAudioAttributes(

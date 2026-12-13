@@ -35,7 +35,9 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -95,6 +97,16 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+data class BusStopCandidate(
+    val stopId: Long,
+    val stopCode: String,
+    val stopName: String,
+    val lat: Double,
+    val lon: Double,
+    val distMeters: Int,
+    val offsetMins: Int
+)
+
 data class BusDirectionOption(
     val routeId: Long,
     val directionLabel: String,
@@ -120,7 +132,20 @@ fun MapsTransitScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var innerTab by remember { mutableIntStateOf(0) } // 0 = וויז, 1 = הליכה, 2 = אוטובוסים
+    var innerTab by remember { mutableIntStateOf(0) } // 0 = וויז, 1 = הליכה, 2 = אוטובוסים, 3 = אוכל קרוב
+    var isMapExpanded by remember { mutableStateOf(false) }
+    var foodSpots by remember { mutableStateOf<List<FoodSpotItem>>(emptyList()) }
+    var foodLoading by remember { mutableStateOf(false) }
+    var foodStatus by remember { mutableStateOf("לחץ כדי לאתר מסעדות, חלבי/בשרי וכשרות סביבך.") }
+    var foodFilter by remember { mutableStateOf("הכל") }
+    var foodBusResult by remember { mutableStateOf("") }
+    val reqSubTab by viewModel.requestedMapSubTab.collectAsState()
+    LaunchedEffect(reqSubTab) {
+        if (reqSubTab != null) {
+            innerTab = reqSubTab!!
+            viewModel.requestedMapSubTab.value = null
+        }
+    }
 
     var myLat by remember { mutableStateOf(31.7683) }
     var myLon by remember { mutableStateOf(35.2137) }
@@ -145,6 +170,8 @@ fun MapsTransitScreen(
 
     var busLineText by remember { mutableStateOf("") }
     var busDirections by remember { mutableStateOf<List<BusDirectionOption>>(emptyList()) }
+    var selectedBusDir by remember { mutableStateOf<BusDirectionOption?>(null) }
+    var busNearbyStops by remember { mutableStateOf<List<BusStopCandidate>>(emptyList()) }
     var busResult by remember { mutableStateOf("") }
 
     var gpsAccuracyMeters by remember { mutableStateOf<Int?>(null) }
@@ -370,7 +397,9 @@ fun MapsTransitScreen(
                 destPin = destPin,
                 routePoints = routePolyline,
                 liveNavBanner = navSteps.firstOrNull() ?: if (isLiveNav) "ניווט חי פעיל — עקוב אחר המסלול" else null,
+                navEtaSummary = if (innerTab == 0 && routePolyline.isNotEmpty()) routeResult.lines().firstOrNull().orEmpty() else "",
                 is3dMode = is3dMode,
+                isWalkingMode = (innerTab == 1 || innerTab == 2),
                 isSatellite = isSatellite,
                 speedKmh = speedKmh,
                 onToggle3d = { is3dMode = !is3dMode },
@@ -382,9 +411,39 @@ fun MapsTransitScreen(
                 onZoomChange = { dz -> mapZoom = (mapZoom + dz).coerceIn(4, 19) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(380.dp)
+                    .height(if (isMapExpanded) 420.dp else 235.dp)
             )
 
+            if (innerTab == 0 && routePolyline.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF10141A)).padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("משטרה" to "דיווח משטרה בהמשך הדרך", "סכנה" to "דיווח סכנה על הכביש", "פקק" to "דיווח עומס תנועה").forEach { (label, spoken) ->
+                        FilledTonalButton(
+                            onClick = {
+                                routeResult = "📡 $spoken נשמר במסלול
+" + routeResult
+                                viewModel.voiceManager.speak(spoken, instantLocal = true)
+                            },
+                            modifier = Modifier.weight(1f).height(28.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFB300), maxLines = 1)
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            val step = navSteps.firstOrNull() ?: "המשך ישר במסלול"
+                            viewModel.voiceManager.speak(step, instantLocal = true)
+                        },
+                        modifier = Modifier.weight(1f).height(28.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                    ) {
+                        Text("הנחיה", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFB300), maxLines = 1)
+                    }
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().background(Color(0xFF071226)).padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -396,12 +455,21 @@ fun MapsTransitScreen(
                     color = Color(0xFF00E5FF),
                     modifier = Modifier.weight(1f)
                 )
-                FilledTonalButton(
-                    onClick = { showManualLocBar = !showManualLocBar },
-                    modifier = Modifier.height(26.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text(if (showManualLocBar) "סגור" else "קבע מיקום", style = MaterialTheme.typography.labelSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(
+                        onClick = { isMapExpanded = !isMapExpanded },
+                        modifier = Modifier.height(26.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text(if (isMapExpanded) "הקטן מפה" else "הגדל מפה", style = MaterialTheme.typography.labelSmall)
+                    }
+                    FilledTonalButton(
+                        onClick = { showManualLocBar = !showManualLocBar },
+                        modifier = Modifier.height(26.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text(if (showManualLocBar) "סגור" else "קבע מיקום", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
             if (showManualLocBar) {
@@ -450,20 +518,26 @@ fun MapsTransitScreen(
                 Tab(
                     selected = innerTab == 0,
                     onClick = { innerTab = 0; is3dMode = true },
-                    text = { Text("וייז / רכב") },
+                    text = { Text("וייז", maxLines = 1) },
                     icon = { Icon(Icons.Default.DirectionsCar, contentDescription = null) }
                 )
                 Tab(
                     selected = innerTab == 1,
-                    onClick = { innerTab = 1; is3dMode = false },
-                    text = { Text("הליכה") },
+                    onClick = { innerTab = 1; is3dMode = true },
+                    text = { Text("הליכה", maxLines = 1) },
                     icon = { Icon(Icons.Default.DirectionsWalk, contentDescription = null) }
                 )
                 Tab(
                     selected = innerTab == 2,
-                    onClick = { innerTab = 2; is3dMode = false },
-                    text = { Text("אוטובוסים") },
+                    onClick = { innerTab = 2; is3dMode = true },
+                    text = { Text("אוטובוס", maxLines = 1) },
                     icon = { Icon(Icons.Default.DirectionsBus, contentDescription = null) }
+                )
+                Tab(
+                    selected = innerTab == 3,
+                    onClick = { innerTab = 3; is3dMode = true },
+                    text = { Text("אוכל קרוב", maxLines = 1) },
+                    icon = { Icon(Icons.Default.Restaurant, contentDescription = null) }
                 )
             }
 
@@ -524,6 +598,7 @@ fun MapsTransitScreen(
                                         routeResult = res.summary
                                         routePolyline = res.polyline
                                         navSteps = res.steps
+                                        if (res.polyline.isNotEmpty()) is3dMode = true
                                         if (res.start != null && res.end != null) {
                                             destPin = res.end
                                             myLat = (res.start.first + res.end.first) / 2.0
@@ -601,22 +676,22 @@ fun MapsTransitScreen(
                     OutlinedTextField(
                         value = walkOriginText,
                         onValueChange = { walkOriginText = it },
-                        label = { Text("מוצא (השאר 'המיקום שלי' או כתובת)") },
+                        label = { Text("מוצא להליכה (השאר 'המיקום שלי' או כתובת)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = walkDestText,
                         onValueChange = { walkDestText = it },
-                        label = { Text("יעד להליכה (למשל: תחנה מרכזית ירושלים)") },
+                        label = { Text("יעד להליכה (וויז להולכי רגל 3D)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
                         onClick = {
                             if (walkDestText.isNotBlank()) {
-                                is3dMode = false
-                                walkResult = "מחשב מסלול הליכה..."
+                                is3dMode = true
+                                walkResult = "מחשב מסלול הליכה וויז 3D..."
                                 scope.launch(Dispatchers.IO) {
                                     val res = calculateSmartRoute(
                                         myLat = userLat,
@@ -629,6 +704,7 @@ fun MapsTransitScreen(
                                     withContext(Dispatchers.Main) {
                                         walkResult = res.summary
                                         routePolyline = res.polyline
+                                        navSteps = res.steps
                                         if (res.start != null && res.end != null) {
                                             destPin = res.end
                                             myLat = (res.start.first + res.end.first) / 2.0
@@ -641,7 +717,33 @@ fun MapsTransitScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("הצג מסלול הליכה והוראות")
+                        Text("חשב מסלול הליכה (וויז 3D)")
+                    }
+                    if (destPin != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FilledTonalButton(
+                                onClick = {
+                                    is3dMode = true
+                                    isLiveNav = !isLiveNav
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (isLiveNav) "עצור ניווט הליכה" else "התחל ניווט הליכה חי")
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    val dp = destPin!!
+                                    val wazeUri = android.net.Uri.parse("waze://?ll=${dp.first},${dp.second}&navigate=yes")
+                                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, wazeUri).apply {
+                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    try { context.startActivity(intent) } catch (_: Throwable) {}
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("פתח ב-Waze")
+                            }
+                        }
                     }
                     Card(
                         shape = RoundedCornerShape(14.dp),
@@ -649,7 +751,7 @@ fun MapsTransitScreen(
                     ) {
                         Text(walkResult, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium)
                     }
-                } else {
+                } else if (innerTab == 2) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = busLineText,
@@ -661,7 +763,7 @@ fun MapsTransitScreen(
                         Button(
                             onClick = {
                                 if (busLineText.isNotBlank()) {
-                                    busDirections = emptyList()
+                                    busDirections = emptyList(); busNearbyStops = emptyList(); selectedBusDir = null
                                     busResult = "מחפש כיווני נסיעה לקו ${busLineText.trim()}..."
                                     scope.launch(Dispatchers.IO) {
                                         val dirs = fetchBusLineDirections(busLineText.trim())
@@ -713,21 +815,21 @@ fun MapsTransitScreen(
                             busDirections.forEach { dir ->
                                 FilledTonalButton(
                                     onClick = {
-                                        busResult = "מאתר את התחנה הקרובה ו-3 אוטובוסים הבאים (${dir.directionLabel})..."
+                                        selectedBusDir = dir
+                                        busNearbyStops = emptyList()
+                                        busResult = "מאתר תחנות קרובות לקו (${dir.directionLabel})..."
                                         scope.launch(Dispatchers.IO) {
-                                            val info = fetchNearestStopAndNext3Buses(
+                                            val stops = fetchClosestStopsForLineDirection(
                                                 lat = userLat,
                                                 lon = userLon,
-                                                line = busLineText.trim(),
                                                 option = dir
                                             )
                                             withContext(Dispatchers.Main) {
-                                                busResult = info.first
-                                                if (info.second != null) {
-                                                    destPin = info.second
-                                                    myLat = info.second!!.first
-                                                    myLon = info.second!!.second
-                                                    mapZoom = 16
+                                                busNearbyStops = stops
+                                                busResult = if (stops.isEmpty()) {
+                                                    "לא נמצאו תחנות קרובות לכיוון זה."
+                                                } else {
+                                                    "בחר תחנה כדי לראות 3 אוטובוסים הבאים ומסלול הליכה לתחנה:"
                                                 }
                                             }
                                         }
@@ -739,6 +841,51 @@ fun MapsTransitScreen(
                             }
                         }
                     }
+                    if (busNearbyStops.isNotEmpty() && selectedBusDir != null) {
+                        val dir = selectedBusDir!!
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            busNearbyStops.forEachIndexed { idx, st ->
+                                FilledTonalButton(
+                                    onClick = {
+                                        busResult = "טוען 3 אוטובוסים הבאים ומסלול הליכה לתחנה ${st.stopName}..."
+                                        scope.launch(Dispatchers.IO) {
+                                            val busTxt = fetchNext3BusesAtSpecificStop(
+                                                line = busLineText.trim(),
+                                                option = dir,
+                                                stop = st
+                                            )
+                                            val walkRes = calculateSmartRoute(
+                                                myLat = userLat,
+                                                myLon = userLon,
+                                                originQuery = "המיקום שלי",
+                                                destQuery = "${st.lat},${st.lon}",
+                                                desiredArrival = "",
+                                                isWalking = true
+                                            )
+                                            withContext(Dispatchers.Main) {
+                                                busResult = busTxt
+                                                destPin = st.lat to st.lon
+                                                if (walkRes.polyline.isNotEmpty()) {
+                                                    routePolyline = walkRes.polyline
+                                                    navSteps = listOf("הליכה לתחנה ${st.stopName} (${st.distMeters} מ')") + walkRes.steps
+                                                    myLat = (userLat + st.lat) / 2.0
+                                                    myLon = (userLon + st.lon) / 2.0
+                                                    mapZoom = estimateZoom(userLat to userLon, st.lat to st.lon)
+                                                } else {
+                                                    myLat = st.lat
+                                                    myLon = st.lon
+                                                    mapZoom = 17
+                                                }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("${idx + 1}. ${st.stopName} (מס' ${st.stopCode} • ${st.distMeters} מ')", maxLines = 2)
+                                }
+                            }
+                        }
+                    }
 
                     if (busResult.isNotBlank()) {
                         Card(
@@ -746,6 +893,160 @@ fun MapsTransitScreen(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                         ) {
                             Text(busResult, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                } else {
+                    // innerTab == 3: אוכל קרוב וכשרות
+                    LaunchedEffect(innerTab, userLat, userLon) {
+                        if (innerTab == 3 && foodSpots.isEmpty() && !foodLoading) {
+                            foodLoading = true
+                            foodStatus = "סורק מסעדות, אוכל מהיר ומאפיות סביבך..."
+                            val res = withContext(Dispatchers.IO) { fetchNearbyFoodSpots(userLat, userLon) }
+                            foodSpots = res
+                            foodLoading = false
+                            foodStatus = if (res.isEmpty()) "לא נמצאו מקומות אוכל ברדיוס 2 ק"מ." else "נמצאו ${res.size} מקומות אוכל קרובים:"
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            refreshLocation()
+                            foodLoading = true
+                            foodBusResult = ""
+                            foodStatus = "מחפש אוכל קרוב וכשרות סביב המיקום שלך..."
+                            scope.launch(Dispatchers.IO) {
+                                val res = fetchNearbyFoodSpots(userLat, userLon)
+                                withContext(Dispatchers.Main) {
+                                    foodSpots = res
+                                    foodLoading = false
+                                    foodStatus = if (res.isEmpty()) "לא נמצאו מקומות אוכל ברדיוס 2 ק"מ." else "נמצאו ${res.size} מקומות אוכל קרובים:"
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (foodLoading) "מחפש אוכל קרוב..." else "חפש אוכל קרוב וכשרות סביבי")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("הכל", "חלבי", "בשרי", "כשר").forEach { f ->
+                            FilterChip(
+                                selected = foodFilter == f,
+                                onClick = { foodFilter = f },
+                                label = { Text(f, maxLines = 1) }
+                            )
+                        }
+                    }
+                    Text(foodStatus, style = MaterialTheme.typography.labelMedium, color = Color(0xFF00E5FF))
+                    if (foodBusResult.isNotBlank()) {
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF0A2033))
+                        ) {
+                            Text(foodBusResult, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = Color.White)
+                        }
+                    }
+                    val filteredFood = foodSpots.filter { spot ->
+                        when (foodFilter) {
+                            "חלבי" -> spot.dairyMeat == "חלבי"
+                            "בשרי" -> spot.dairyMeat == "בשרי"
+                            "כשר" -> spot.kashrut.contains("כשר") && !spot.kashrut.contains("בדוק")
+                            else -> true
+                        }
+                    }
+                    filteredFood.forEach { spot ->
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(spot.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                    Text("${spot.distanceMeters} מ'", style = MaterialTheme.typography.labelMedium, color = Color(0xFF00E5FF))
+                                }
+                                Text(
+                                    "סוג: ${spot.dairyMeat}  |  כשרות: ${spot.kashrut}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF00E676)
+                                )
+                                if (spot.address.isNotBlank()) {
+                                    Text(spot.address, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            innerTab = 1
+                                            is3dMode = true
+                                            walkDestText = "${spot.lat},${spot.lon}"
+                                            walkResult = "מחשב מסלול הליכה וויז 3D אל ${spot.name}..."
+                                            scope.launch(Dispatchers.IO) {
+                                                val res = calculateSmartRoute(userLat, userLon, "המיקום שלי", "${spot.lat},${spot.lon}", "", isWalking = true)
+                                                withContext(Dispatchers.Main) {
+                                                    walkResult = "${spot.name}
+" + res.summary
+                                                    routePolyline = res.polyline
+                                                    navSteps = res.steps
+                                                    destPin = spot.lat to spot.lon
+                                                    myLat = spot.lat
+                                                    myLon = spot.lon
+                                                    mapZoom = 18
+                                                    isLiveNav = true
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("הליכה 3D", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            innerTab = 0
+                                            is3dMode = true
+                                            destText = "${spot.lat},${spot.lon}"
+                                            routeResult = "מחשב מסלול רכב אל ${spot.name}..."
+                                            scope.launch(Dispatchers.IO) {
+                                                val res = calculateSmartRoute(userLat, userLon, "המיקום שלי", "${spot.lat},${spot.lon}", "", isWalking = false)
+                                                withContext(Dispatchers.Main) {
+                                                    routeResult = "${spot.name}
+" + res.summary
+                                                    routePolyline = res.polyline
+                                                    navSteps = res.steps
+                                                    destPin = spot.lat to spot.lon
+                                                    myLat = spot.lat
+                                                    myLon = spot.lon
+                                                    mapZoom = 17
+                                                    isLiveNav = true
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("וייז רכב", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            destPin = spot.lat to spot.lon
+                                            myLat = spot.lat
+                                            myLon = spot.lon
+                                            mapZoom = 16
+                                            foodBusResult = "מאתר תחנות קרובות ו-3 אוטובוסים אל ${spot.name}..."
+                                            scope.launch(Dispatchers.IO) {
+                                                val info = fetchBusToFoodSpot(userLat, userLon, spot.lat, spot.lon, spot.name)
+                                                withContext(Dispatchers.Main) { foodBusResult = info }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("אוטובוס (3)", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -796,7 +1097,9 @@ private fun NativeComposeMap(
     destPin: Pair<Double, Double>?,
     routePoints: List<Pair<Double, Double>>,
     liveNavBanner: String? = null,
+    navEtaSummary: String = "",
     is3dMode: Boolean,
+    isWalkingMode: Boolean = false,
     isSatellite: Boolean,
     speedKmh: Int = 0,
     onToggle3d: () -> Unit,
@@ -822,8 +1125,13 @@ private fun NativeComposeMap(
         return (1.0 - kotlin.math.ln(kotlin.math.tan(rad) + 1.0 / kotlin.math.cos(rad)) / Math.PI) / 2.0 * (1 shl z)
     }
 
-    val layerTag = if (isSatellite) "sat" else "wazeday"
-    LaunchedEffect(centerLat, centerLon, zoom, isSatellite) {
+    val isTacticalWaze = !isWalkingMode && routePoints.isNotEmpty() && !isSatellite
+    val layerTag = when {
+        isSatellite -> "sat"
+        isTacticalWaze -> "tactical"
+        else -> "wazeday"
+    }
+    LaunchedEffect(centerLat, centerLon, zoom, isSatellite, isTacticalWaze) {
         val cx = lon2x(centerLon, zoom).toInt()
         val cy = lat2y(centerLat, zoom).toInt()
         val maxN = 1 shl zoom
@@ -843,14 +1151,18 @@ private fun NativeComposeMap(
                         continue
                     }
                     jobs.add(async {
-                        val urls = if (isSatellite) {
-                            listOf(
+                        val urls = when {
+                            isSatellite -> listOf(
                                 "https://mt1.google.com/vt/lyrs=y&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom",
                                 "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$zoom/$ty/$tx",
                                 "https://mt1.google.com/vt/lyrs=s&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom"
                             )
-                        } else {
-                            listOf(
+                            isTacticalWaze -> listOf(
+                                "https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png",
+                                "https://b.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png",
+                                "https://mt1.google.com/vt/lyrs=m&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom"
+                            )
+                            else -> listOf(
                                 "https://mt1.google.com/vt/lyrs=m&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom",
                                 "https://a.basemaps.cartocdn.com/rastertiles/voyager/$zoom/$tx/$ty.png",
                                 "https://tile.openstreetmap.org/$zoom/$tx/$ty.png"
@@ -893,11 +1205,13 @@ private fun NativeComposeMap(
     }
 
     val cyan = Color(0xFF00E5FF)
+    val tacGold = Color(0xFFFFB300)
+    val accentColor = if (isTacticalWaze) tacGold else cyan
     Box(
         modifier = modifier
             .clipToBounds()
-            .background(Color(0xFFEDEBE6))
-            .border(1.dp, Color(0xFFB0BEC5))
+            .background(if (isTacticalWaze) Color(0xFF14181E) else Color(0xFFEDEBE6))
+            .border(1.dp, if (isTacticalWaze) tacGold.copy(alpha = 0.55f) else Color(0xFFB0BEC5))
             .pointerInput(zoom) {
                 detectDragGestures { change, dragAmount ->
                     change.consume()
@@ -938,7 +1252,7 @@ private fun NativeComposeMap(
             val oy = h / 2f - (cy * tileSize).toFloat()
             val maxN = 1 shl zoom
 
-            val gridColor = Color(0xFFDCD9D0)
+            val gridColor = if (isTacticalWaze) Color(0xFF232A34) else Color(0xFFDCD9D0)
             var gx = 0f
             while (gx < w) { drawLine(gridColor, Offset(gx, 0f), Offset(gx, h), 1f); gx += 52f }
             var gy = 0f
@@ -981,9 +1295,15 @@ private fun NativeComposeMap(
                         path.lineTo(rx, ry)
                     }
                 }
-                drawPath(shadowPath, Color(0x44000000), style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(path, Color(0xFF0D47A1), style = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(path, Color(0xFF2979FF), style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                if (isTacticalWaze) {
+                    drawPath(shadowPath, Color(0x55FFB300), style = Stroke(width = 24f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(path, Color(0xFFFFB300), style = Stroke(width = 13f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(path, Color(0xFFFFECB3), style = Stroke(width = 4.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                } else {
+                    drawPath(shadowPath, Color(0x44000000), style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(path, Color(0xFF0D47A1), style = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(path, Color(0xFF2979FF), style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
             }
 
             // Draw 3D destination beacon pin
@@ -1001,13 +1321,40 @@ private fun NativeComposeMap(
                 drawCircle(Color.White, radius = 5f, center = Offset(dx, dy))
             }
 
-            // Draw user 3D pulsing radar beacon
+            // Draw user 3D pulsing radar beacon (or Waze 3D car arrow when driving with route)
             val ux = (lon2x(userLon, zoom) * tileSize + ox).toFloat()
             val uy = (lat2y(userLat, zoom) * tileSize + oy).toFloat()
             drawCircle(cyan.copy(alpha = (1f - radarPulse) * 0.7f), radius = 14f + 30f * radarPulse, center = Offset(ux, uy), style = Stroke(width = 3.5f))
-            drawCircle(Color(0xFF0066FF).copy(alpha = 0.35f), radius = 16f, center = Offset(ux, uy))
-            drawCircle(Color(0xFF00E5FF), radius = 10f, center = Offset(ux, uy))
-            drawCircle(Color.White, radius = 4.5f, center = Offset(ux, uy))
+            if (!isWalkingMode && routePoints.isNotEmpty()) {
+                if (isTacticalWaze) {
+                    drawCircle(tacGold.copy(alpha = 0.25f), radius = 26f, center = Offset(ux, uy))
+                }
+                val arrow = Path().apply {
+                    moveTo(ux, uy - 22f)
+                    lineTo(ux + 16f, uy + 14f)
+                    lineTo(ux, uy + 6f)
+                    lineTo(ux - 16f, uy + 14f)
+                    close()
+                }
+                drawPath(arrow, if (isTacticalWaze) tacGold else Color(0xFF00E5FF))
+                drawPath(arrow, if (isTacticalWaze) Color(0xFFFFF8E1) else Color.White, style = Stroke(width = 3f))
+            }
+            if (isTacticalWaze) {
+                val bLen = 22f
+                val bCol = tacGold.copy(alpha = 0.75f)
+                drawLine(bCol, Offset(8f, 8f), Offset(8f + bLen, 8f), 2.5f)
+                drawLine(bCol, Offset(8f, 8f), Offset(8f, 8f + bLen), 2.5f)
+                drawLine(bCol, Offset(w - 8f, 8f), Offset(w - 8f - bLen, 8f), 2.5f)
+                drawLine(bCol, Offset(w - 8f, 8f), Offset(w - 8f, 8f + bLen), 2.5f)
+                drawLine(bCol, Offset(8f, h - 8f), Offset(8f + bLen, h - 8f), 2.5f)
+                drawLine(bCol, Offset(8f, h - 8f), Offset(8f, h - 8f - bLen), 2.5f)
+                drawLine(bCol, Offset(w - 8f, h - 8f), Offset(w - 8f - bLen, h - 8f), 2.5f)
+                drawLine(bCol, Offset(w - 8f, h - 8f), Offset(w - 8f, h - 8f - bLen), 2.5f)
+            } else {
+                drawCircle(Color(0xFF0066FF).copy(alpha = 0.35f), radius = 16f, center = Offset(ux, uy))
+                drawCircle(Color(0xFF00E5FF), radius = 10f, center = Offset(ux, uy))
+                drawCircle(Color.White, radius = 4.5f, center = Offset(ux, uy))
+            }
         }
 
 
@@ -1015,12 +1362,12 @@ private fun NativeComposeMap(
         // Live Turn-by-Turn Waze-Style Top Instruction Bar
         if (!liveNavBanner.isNullOrBlank()) {
             androidx.compose.material3.Surface(
-                color = Color(0xF0182635),
+                color = if (isTacticalWaze) Color(0xEB10141A) else Color(0xF0182635),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 8.dp, start = 10.dp, end = 10.dp)
-                    .border(1.5.dp, Color(0xFF33CCFF), RoundedCornerShape(14.dp))
+                    .border(1.5.dp, accentColor, RoundedCornerShape(14.dp))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1038,31 +1385,52 @@ private fun NativeComposeMap(
             }
         }
 
-        // Waze-Style Circular Speedometer (Bottom-End)
-        androidx.compose.material3.Surface(
-            color = Color(0xE6101B2D),
-            shape = CircleShape,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(10.dp)
-                .size(56.dp)
-                .border(2.dp, Color(0xFF33CCFF), CircleShape)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+        // Waze-Style Circular Speedometer (hidden in Walking mode)
+        if (!isWalkingMode) {
+            androidx.compose.material3.Surface(
+                color = if (isTacticalWaze) Color(0xEB10141A) else Color(0xE6101B2D),
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp)
+                    .size(56.dp)
+                    .border(2.dp, accentColor, CircleShape)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "$speedKmh",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "קמ״ש",
+                        color = Color(0xFF90CAF9),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
+
+        if (isTacticalWaze && navEtaSummary.isNotBlank()) {
+            androidx.compose.material3.Surface(
+                color = Color(0xEB10141A),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp)
+                    .border(1.dp, tacGold.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
             ) {
                 Text(
-                    text = "$speedKmh",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "קמ״ש",
-                    color = Color(0xFF90CAF9),
-                    style = MaterialTheme.typography.labelSmall
+                    text = navEtaSummary.take(42),
+                    color = Color(0xFFFFECB3),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
         }
@@ -1609,5 +1977,216 @@ private fun fetchNearestStopAndNext3Buses(
         text to bestStopCoord
     } catch (_: Throwable) {
         "שגיאה בשליפת נתוני תחבורה ציבורית (בדוק אינטרנט)." to null
+    }
+}
+
+
+private fun fetchClosestStopsForLineDirection(
+    lat: Double,
+    lon: Double,
+    option: BusDirectionOption
+): List<BusStopCandidate> {
+    return try {
+        val ridesUrls = listOf(
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20asc&limit=20",
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=20"
+        )
+        var ridesArr = JSONArray()
+        for (ru in ridesUrls) {
+            val rb = try {
+                busHttpClient.newCall(Request.Builder().url(ru).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            } catch (_: Throwable) { "" }
+            if (rb.trim().startsWith("[")) {
+                val parsed = JSONArray(rb)
+                if (parsed.length() > 0) { ridesArr = parsed; break }
+            }
+        }
+        val stops = mutableListOf<BusStopCandidate>()
+        for (rIdx in 0 until minOf(3, ridesArr.length())) {
+            val sampleRide = ridesArr.getJSONObject(rIdx)
+            val sampleRideId = sampleRide.optLong("id", -1L)
+            val sampleStartMins = parseIsoTimeMinutes(sampleRide.optString("start_time", "")) ?: 0
+            if (sampleRideId <= 0) continue
+            val rsUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_ride_id=$sampleRideId&limit=150"
+            val rsBody = try {
+                busHttpClient.newCall(Request.Builder().url(rsUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            } catch (_: Throwable) { "" }
+            val rsArr = if (rsBody.trim().startsWith("[")) JSONArray(rsBody) else JSONArray()
+            for (i in 0 until rsArr.length()) {
+                val st = rsArr.getJSONObject(i)
+                val sId = st.optLong("gtfs_stop_id", -1L)
+                val sLat = st.optDouble("gtfs_stop__lat", Double.NaN)
+                val sLon = st.optDouble("gtfs_stop__lon", Double.NaN)
+                val sCode = st.optString("gtfs_stop__code", "").trim()
+                val sName = st.optString("gtfs_stop__name", "תחנה").trim()
+                if (sId > 0 && !sLat.isNaN() && !sLon.isNaN()) {
+                    val d = haversineMeters(lat, lon, sLat, sLon)
+                    var offset = 0
+                    val stArrMins = parseIsoTimeMinutes(st.optString("arrival_time", ""))
+                    if (stArrMins != null && sampleStartMins > 0) {
+                        var diff = stArrMins - sampleStartMins
+                        if (diff < 0) diff += 1440
+                        if (diff in 0..240) offset = diff
+                    }
+                    stops.add(BusStopCandidate(sId, sCode, sName, sLat, sLon, d, offset))
+                }
+            }
+            if (stops.isNotEmpty()) break
+        }
+        stops.sortedBy { it.distMeters }.distinctBy { it.stopId }.take(4)
+    } catch (_: Throwable) {
+        emptyList()
+    }
+}
+
+private fun fetchNext3BusesAtSpecificStop(
+    line: String,
+    option: BusDirectionOption,
+    stop: BusStopCandidate
+): String {
+    return try {
+        val cleanLine = line.trim().split(Regex("\s+")).firstOrNull().orEmpty().ifBlank { line.trim() }
+        val ridesUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20asc&limit=120"
+        val rb = try {
+            busHttpClient.newCall(Request.Builder().url(ridesUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        } catch (_: Throwable) { "" }
+        val ridesArr = if (rb.trim().startsWith("[")) JSONArray(rb) else JSONArray()
+        val nowCal = Calendar.getInstance()
+        val nowMins = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        data class Cand(val rideId: Long, val estStopMins: Int)
+        val cands = mutableListOf<Cand>()
+        for (i in 0 until ridesArr.length()) {
+            val rObj = ridesArr.getJSONObject(i)
+            val rId = rObj.optLong("id", -1L)
+            val sMins = parseIsoTimeMinutes(rObj.optString("start_time", "")) ?: continue
+            val estMins = sMins + stop.offsetMins
+            if (estMins >= nowMins - 1) cands.add(Cand(rId, estMins))
+        }
+        val upcoming = cands.sortedBy { it.estStopMins }.distinctBy { it.estStopMins }.take(3)
+        val nextTimes = mutableListOf<Pair<String, Int>>()
+        for (cand in upcoming) {
+            var exactMins = cand.estStopMins
+            if (cand.rideId > 0) {
+                val exactUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_ride_id=${cand.rideId}&gtfs_stop_id=${stop.stopId}&limit=1"
+                val exactBody = try {
+                    busHttpClient.newCall(Request.Builder().url(exactUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+                } catch (_: Throwable) { "" }
+                if (exactBody.trim().startsWith("[")) {
+                    val arr = JSONArray(exactBody)
+                    if (arr.length() > 0) {
+                        val m = parseIsoTimeMinutes(arr.getJSONObject(0).optString("arrival_time", ""))
+                        if (m != null) exactMins = m
+                    }
+                }
+            }
+            val waitMins = kotlin.math.max(0, exactMins - nowMins)
+            nextTimes.add(formatMinutesAsHhMm(exactMins) to waitMins)
+        }
+        buildString {
+            appendLine("קו $cleanLine (${option.agency}) • ${option.directionLabel}")
+            appendLine("תחנה נבחרת: ${stop.stopName} (מס' ${stop.stopCode} • ${stop.distMeters} מ' ממך)")
+            appendLine()
+            if (nextTimes.isNotEmpty()) {
+                appendLine("3 האוטובוסים הבאים של קו $cleanLine בתחנה זו:")
+                nextTimes.forEachIndexed { idx, (hhmm, waitM) ->
+                    val eta = if (waitM == 0) "מגיע עכשיו" else "בעוד $waitM דק'"
+                    appendLine("${idx + 1}. שעה $hhmm ($eta)")
+                }
+            } else {
+                appendLine("לא נותרו נסיעות מתוכננות להיום בתחנה זו.")
+            }
+        }.trim()
+    } catch (_: Throwable) {
+        "שגיאה בשליפת זמני קו $line בתחנה."
+    }
+}
+
+private data class FoodSpotItem(
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val distanceMeters: Int,
+    val dairyMeat: String,
+    val kashrut: String,
+    val address: String
+)
+
+private fun fetchNearbyFoodSpots(lat: Double, lon: Double): List<FoodSpotItem> {
+    return try {
+        val query = "[out:json][timeout:12];(node["amenity"~"restaurant|fast_food|cafe|bakery"](around:2000,$lat,$lon);way["amenity"~"restaurant|fast_food|cafe|bakery"](around:2000,$lat,$lon););out center 40;"
+        val url = "https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8")
+        val body = mapHttpClient.newCall(Request.Builder().url(url).header("User-Agent", "JarvisAI/1.0").build()).execute().use { r ->
+            if (r.isSuccessful) r.body?.string().orEmpty() else ""
+        }
+        if (!body.trim().startsWith("{")) return emptyList()
+        val elements = org.json.JSONObject(body).optJSONArray("elements") ?: return emptyList()
+        val out = mutableListOf<FoodSpotItem>()
+        for (i in 0 until elements.length()) {
+            val el = elements.getJSONObject(i)
+            val tags = el.optJSONObject("tags") ?: continue
+            val name = tags.optString("name:he", "").ifBlank { tags.optString("name", "") }.trim()
+            if (name.isBlank()) continue
+            val pLat = el.optDouble("lat", Double.NaN).let { if (it.isNaN()) el.optJSONObject("center")?.optDouble("lat", Double.NaN) ?: Double.NaN else it }
+            val pLon = el.optDouble("lon", Double.NaN).let { if (it.isNaN()) el.optJSONObject("center")?.optDouble("lon", Double.NaN) ?: Double.NaN else it }
+            if (pLat.isNaN() || pLon.isNaN()) continue
+            val dist = haversineMeters(lat, lon, pLat, pLon)
+            val combined = (name + " " + tags.optString("cuisine", "") + " " + tags.optString("amenity", "") + " " + tags.optString("description", "")).lowercase()
+            val dairyMeat = when {
+                combined.contains("meat") || combined.contains("burger") || combined.contains("shawarma") || combined.contains("grill") || combined.contains("steak") || combined.contains("בשרי") || combined.contains("שווארמה") || combined.contains("בורגר") || combined.contains("פלאפל") -> "בשרי"
+                combined.contains("dairy") || combined.contains("pizza") || combined.contains("cafe") || combined.contains("coffee") || combined.contains("bakery") || combined.contains("ice_cream") || combined.contains("חלבי") || combined.contains("פיצה") || combined.contains("קפה") || combined.contains("מאפייה") -> "חלבי"
+                else -> "פרווה / לא צוין"
+            }
+            val kosherTag = tags.optString("kosher", "").ifBlank { tags.optString("diet:kosher", "") }.lowercase()
+            val certTag = tags.optString("kosher:certification", "").ifBlank { tags.optString("religion:kosher", "") }.trim()
+            val kashrut = when {
+                certTag.isNotBlank() -> "כשר ($certTag)"
+                kosherTag == "yes" || kosherTag == "only" || combined.contains("מהדרין") || combined.contains("בד"ץ") || combined.contains("כשר") ->
+                    if (combined.contains("מהדרין") || combined.contains("בד"ץ")) "כשר למהדרין" else "כשר (לפי תג)"
+                kosherTag == "no" -> "לא כשר"
+                else -> "בדוק תעודת כשרות במקום"
+            }
+            val street = tags.optString("addr:street", "")
+            val house = tags.optString("addr:housenumber", "")
+            val city = tags.optString("addr:city", "")
+            val addr = listOf(listOf(street, house).filter { it.isNotBlank() }.joinToString(" "), city).filter { it.isNotBlank() }.joinToString(", ")
+            out.add(FoodSpotItem(name, pLat, pLon, dist, dairyMeat, kashrut, addr))
+        }
+        out.sortedBy { it.distanceMeters }.distinctBy { it.name }.take(20)
+    } catch (_: Throwable) {
+        emptyList()
+    }
+}
+
+private fun fetchBusToFoodSpot(uLat: Double, uLon: Double, dLat: Double, dLon: Double, placeName: String): String {
+    return try {
+        val originInfo = fetchNearbyStopsList(uLat, uLon)
+        val destUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${dLat - 0.006}&lat__less=${dLat + 0.006}&lon__greater=${dLon - 0.006}&lon__less=${dLon + 0.006}&limit=20"
+        val destBody = busHttpClient.newCall(Request.Builder().url(destUrl).build()).execute().use { r ->
+            if (r.isSuccessful) r.body?.string().orEmpty() else ""
+        }
+        val destStopsText = if (destBody.trim().startsWith("[")) {
+            val arr = JSONArray(destBody)
+            val list = mutableListOf<Triple<String, String, Int>>()
+            for (i in 0 until arr.length()) {
+                val st = arr.getJSONObject(i)
+                val sLat = st.optDouble("lat", Double.NaN)
+                val sLon = st.optDouble("lon", Double.NaN)
+                val sCode = st.optString("code", "").trim()
+                val sName = st.optString("name", "").trim()
+                if (!sLat.isNaN() && !sLon.isNaN() && sName.isNotBlank()) {
+                    list.add(Triple(sName, sCode, haversineMeters(dLat, dLon, sLat, sLon)))
+                }
+            }
+            val nearestDest = list.sortedBy { it.third }.distinctBy { it.second.ifBlank { it.first } }.take(2)
+            if (nearestDest.isEmpty()) "לא נמצאו תחנות צמודות ליעד."
+            else nearestDest.joinToString("
+") { "• תחנת ירידה: ${it.first} (מס' ${it.second}, ${it.third} מ' מ$placeName)" }
+        } else "לא התקבלו תחנות יעד."
+        "$originInfo
+
+תחנות קרובות ל$placeName:
+$destStopsText"
+    } catch (_: Throwable) {
+        "שגיאה בשליפת תחנות ואוטובוסים ל$placeName."
     }
 }

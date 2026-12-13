@@ -2331,6 +2331,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     val requestedTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+    val requestedMapSubTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     val godsEyeTarget = MutableStateFlow("")
     val navDestRequest = MutableStateFlow("")
     val shazamAutoStart = MutableStateFlow(false)
