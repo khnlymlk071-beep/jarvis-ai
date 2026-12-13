@@ -139,23 +139,7 @@ fun MapsTransitScreen(
     var foodStatus by remember { mutableStateOf("לחץ כדי לאתר מסעדות, חלבי/בשרי וכשרות סביבך.") }
     var foodFilter by remember { mutableStateOf("הכל") }
     var foodBusResult by remember { mutableStateOf("") }
-    val reqSubTab by viewModel.requestedMapSubTab.collectAsState()
-    val reqMapQuery by viewModel.requestedMapQuery.collectAsState()
-    LaunchedEffect(reqSubTab, reqMapQuery) {
-        if (reqSubTab != null) {
-            innerTab = reqSubTab!!
-            viewModel.requestedMapSubTab.value = null
-        }
-        val q = reqMapQuery
-        if (!q.isNullOrBlank()) {
-            if (innerTab == 2) {
-                busLineText = q
-            } else {
-                destText = q
-            }
-            viewModel.requestedMapQuery.value = null
-        }
-    }
+
 
     var myLat by remember { mutableStateOf(31.7683) }
     var myLon by remember { mutableStateOf(35.2137) }
@@ -183,6 +167,23 @@ fun MapsTransitScreen(
     var selectedBusDir by remember { mutableStateOf<BusDirectionOption?>(null) }
     var busNearbyStops by remember { mutableStateOf<List<BusStopCandidate>>(emptyList()) }
     var busResult by remember { mutableStateOf("") }
+    val reqSubTab by viewModel.requestedMapSubTab.collectAsState()
+    val reqMapQuery by viewModel.requestedMapQuery.collectAsState()
+    LaunchedEffect(reqSubTab, reqMapQuery) {
+        if (reqSubTab != null) {
+            innerTab = reqSubTab!!
+            viewModel.requestedMapSubTab.value = null
+        }
+        val q = reqMapQuery
+        if (!q.isNullOrBlank()) {
+            if (innerTab == 2) {
+                busLineText = q
+            } else {
+                destText = q
+            }
+            viewModel.requestedMapQuery.value = null
+        }
+    }
 
     var gpsAccuracyMeters by remember { mutableStateOf<Int?>(null) }
     var speedKmh by remember { mutableIntStateOf(0) }
