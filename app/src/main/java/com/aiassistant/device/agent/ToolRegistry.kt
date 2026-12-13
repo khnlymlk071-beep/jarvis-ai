@@ -534,9 +534,8 @@ class ToolRegistry(
                                     model = prefs.modelName,
                                     systemInstruction = "ענה בעברית בקצרה, בצורה ישירה ומדויקת עם נתונים עדכניים.",
                                     contents = arr,
-                                    tools = JSONArray(),
-                                    disableThinking = true,
-                                    enableGoogleSearch = true
+                                    tools = JSONArray().put(JSONObject().put("google_search", JSONObject())),
+                                    disableThinking = true
                                 ).getOrNull()?.text?.trim().orEmpty()
                                 JSONObject().put("task", subTask).put("result", ans)
                             }
