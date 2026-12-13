@@ -140,10 +140,20 @@ fun MapsTransitScreen(
     var foodFilter by remember { mutableStateOf("הכל") }
     var foodBusResult by remember { mutableStateOf("") }
     val reqSubTab by viewModel.requestedMapSubTab.collectAsState()
-    LaunchedEffect(reqSubTab) {
+    val reqMapQuery by viewModel.requestedMapQuery.collectAsState()
+    LaunchedEffect(reqSubTab, reqMapQuery) {
         if (reqSubTab != null) {
             innerTab = reqSubTab!!
             viewModel.requestedMapSubTab.value = null
+        }
+        val q = reqMapQuery
+        if (!q.isNullOrBlank()) {
+            if (innerTab == 2) {
+                busLineText = q
+            } else {
+                destText = q
+            }
+            viewModel.requestedMapQuery.value = null
         }
     }
 
@@ -399,6 +409,7 @@ fun MapsTransitScreen(
                 liveNavBanner = navSteps.firstOrNull() ?: if (isLiveNav) "ניווט חי פעיל — עקוב אחר המסלול" else null,
                 navEtaSummary = if (innerTab == 0 && routePolyline.isNotEmpty()) routeResult.lines().firstOrNull().orEmpty() else "",
                 is3dMode = is3dMode,
+                isCarWazeTab = (innerTab == 0),
                 isWalkingMode = (innerTab == 1 || innerTab == 2),
                 isSatellite = isSatellite,
                 speedKmh = speedKmh,
@@ -1096,6 +1107,7 @@ private fun NativeComposeMap(
     liveNavBanner: String? = null,
     navEtaSummary: String = "",
     is3dMode: Boolean,
+    isCarWazeTab: Boolean = true,
     isWalkingMode: Boolean = false,
     isSatellite: Boolean,
     speedKmh: Int = 0,
@@ -1122,7 +1134,7 @@ private fun NativeComposeMap(
         return (1.0 - kotlin.math.ln(kotlin.math.tan(rad) + 1.0 / kotlin.math.cos(rad)) / Math.PI) / 2.0 * (1 shl z)
     }
 
-    val isTacticalWaze = !isWalkingMode && routePoints.isNotEmpty() && !isSatellite
+    val isTacticalWaze = isCarWazeTab && routePoints.isNotEmpty() && !isSatellite
     val layerTag = when {
         isSatellite -> "sat"
         isTacticalWaze -> "tactical"
@@ -1155,9 +1167,8 @@ private fun NativeComposeMap(
                                 "https://mt1.google.com/vt/lyrs=s&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom"
                             )
                             isTacticalWaze -> listOf(
-                                "https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png",
-                                "https://b.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png",
-                                "https://mt1.google.com/vt/lyrs=m&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom"
+                                "https://mt1.google.com/vt/lyrs=m&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom",
+                                "https://tile.openstreetmap.org/$zoom/$tx/$ty.png"
                             )
                             else -> listOf(
                                 "https://mt1.google.com/vt/lyrs=m&hl=iw&scale=2&x=$tx&y=$ty&z=$zoom",
@@ -1221,9 +1232,9 @@ private fun NativeComposeMap(
             ColorFilter.colorMatrix(
                 ColorMatrix(
                     floatArrayOf(
-                        -0.78f, 0f, 0f, 0f, 205f,
-                        0f, -0.62f, 0f, 0f, 215f,
-                        0f, 0f, -0.38f, 0f, 235f,
+                        -0.82f, 0f, 0f, 0f, 228f,
+                        0f, -0.82f, 0f, 0f, 232f,
+                        0f, 0f, -0.80f, 0f, 238f,
                         0f, 0f, 0f, 1f, 0f
                     )
                 )
@@ -1233,10 +1244,10 @@ private fun NativeComposeMap(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    rotationX = if (is3dMode) 46f else 0f
-                    scaleX = if (is3dMode) 1.24f else 1.0f
-                    scaleY = if (is3dMode) 1.24f else 1.0f
-                    cameraDistance = 10f * density
+                    rotationX = if (is3dMode) 34f else 0f
+                    scaleX = if (is3dMode) 1.18f else 1.0f
+                    scaleY = if (is3dMode) 1.18f else 1.0f
+                    cameraDistance = 16f * density
                 }
         ) {
             val currentTiles = tilesMap
@@ -1272,7 +1283,7 @@ private fun NativeComposeMap(
                         image = img,
                         dstOffset = IntOffset(px, py),
                         dstSize = IntSize(tileSize.toInt() + 1, tileSize.toInt() + 1), filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
-                        colorFilter = null
+                        colorFilter = if (isTacticalWaze) cyberDarkFilter else null
                     )
                 }
             }
@@ -2109,49 +2120,88 @@ private data class FoodSpotItem(
 )
 
 private fun fetchNearbyFoodSpots(lat: Double, lon: Double): List<FoodSpotItem> {
-    return try {
-        val query = "[out:json][timeout:12];(node[\"amenity\"~\"restaurant|fast_food|cafe|bakery\"](around:2000,$lat,$lon);way[\"amenity\"~\"restaurant|fast_food|cafe|bakery\"](around:2000,$lat,$lon););out center 40;"
-        val url = "https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8")
-        val body = mapHttpClient.newCall(Request.Builder().url(url).header("User-Agent", "JarvisAI/1.0").build()).execute().use { r ->
-            if (r.isSuccessful) r.body?.string().orEmpty() else ""
+    val out = mutableListOf<FoodSpotItem>()
+    try {
+        val query = "[out:json][timeout:15];(node['amenity'~'restaurant|fast_food|cafe|bakery'](around:2500,$lat,$lon);way['amenity'~'restaurant|fast_food|cafe|bakery'](around:2500,$lat,$lon););out center 40;"
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val endpoints = listOf(
+            "https://overpass-api.de/api/interpreter?data=$enc",
+            "https://overpass.kumi.systems/api/interpreter?data=$enc"
+        )
+        var body = ""
+        for (ep in endpoints) {
+            body = try {
+                mapHttpClient.newCall(Request.Builder().url(ep).header("User-Agent", "JarvisAI/1.0").build()).execute().use { r ->
+                    if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                }
+            } catch (_: Throwable) { "" }
+            if (body.trim().startsWith("{")) break
         }
-        if (!body.trim().startsWith("{")) return emptyList()
-        val elements = org.json.JSONObject(body).optJSONArray("elements") ?: return emptyList()
-        val out = mutableListOf<FoodSpotItem>()
-        for (i in 0 until elements.length()) {
-            val el = elements.getJSONObject(i)
-            val tags = el.optJSONObject("tags") ?: continue
-            val name = tags.optString("name:he", "").ifBlank { tags.optString("name", "") }.trim()
-            if (name.isBlank()) continue
-            val pLat = el.optDouble("lat", Double.NaN).let { if (it.isNaN()) el.optJSONObject("center")?.optDouble("lat", Double.NaN) ?: Double.NaN else it }
-            val pLon = el.optDouble("lon", Double.NaN).let { if (it.isNaN()) el.optJSONObject("center")?.optDouble("lon", Double.NaN) ?: Double.NaN else it }
-            if (pLat.isNaN() || pLon.isNaN()) continue
-            val dist = haversineMeters(lat, lon, pLat, pLon)
-            val combined = (name + " " + tags.optString("cuisine", "") + " " + tags.optString("amenity", "") + " " + tags.optString("description", "")).lowercase()
-            val dairyMeat = when {
-                combined.contains("meat") || combined.contains("burger") || combined.contains("shawarma") || combined.contains("grill") || combined.contains("steak") || combined.contains("בשרי") || combined.contains("שווארמה") || combined.contains("בורגר") || combined.contains("פלאפל") -> "בשרי"
-                combined.contains("dairy") || combined.contains("pizza") || combined.contains("cafe") || combined.contains("coffee") || combined.contains("bakery") || combined.contains("ice_cream") || combined.contains("חלבי") || combined.contains("פיצה") || combined.contains("קפה") || combined.contains("מאפייה") -> "חלבי"
-                else -> "פרווה / לא צוין"
+        if (body.trim().startsWith("{")) {
+            val elements = org.json.JSONObject(body).optJSONArray("elements")
+            if (elements != null) {
+                for (i in 0 until elements.length()) {
+                    val el = elements.getJSONObject(i)
+                    val tags = el.optJSONObject("tags") ?: continue
+                    val name = tags.optString("name:he", "").ifBlank { tags.optString("name", "") }.trim()
+                    if (name.isBlank()) continue
+                    val pLat = el.optDouble("lat", Double.NaN).let { if (it.isNaN()) el.optJSONObject("center")?.optDouble("lat", Double.NaN) ?: Double.NaN else it }
+                    val pLon = el.optDouble("lon", Double.NaN).let { if (it.isNaN()) el.optJSONObject("center")?.optDouble("lon", Double.NaN) ?: Double.NaN else it }
+                    if (pLat.isNaN() || pLon.isNaN()) continue
+                    val dist = haversineMeters(lat, lon, pLat, pLon)
+                    val combined = (name + " " + tags.optString("cuisine", "") + " " + tags.optString("amenity", "") + " " + tags.optString("description", "")).lowercase()
+                    val dairyMeat = when {
+                        combined.contains("meat") || combined.contains("burger") || combined.contains("shawarma") || combined.contains("grill") || combined.contains("steak") || combined.contains("בשרי") || combined.contains("שווארמה") || combined.contains("בורגר") || combined.contains("פלאפל") -> "בשרי"
+                        combined.contains("dairy") || combined.contains("pizza") || combined.contains("cafe") || combined.contains("coffee") || combined.contains("bakery") || combined.contains("ice_cream") || combined.contains("חלבי") || combined.contains("פיצה") || combined.contains("קפה") || combined.contains("מאפייה") -> "חלבי"
+                        else -> "פרווה / לא צוין"
+                    }
+                    val kosherTag = tags.optString("kosher", "").ifBlank { tags.optString("diet:kosher", "") }.lowercase()
+                    val certTag = tags.optString("kosher:certification", "").ifBlank { tags.optString("religion:kosher", "") }.trim()
+                    val kashrut = when {
+                        certTag.isNotBlank() -> "כשר ($certTag)"
+                        kosherTag == "yes" || kosherTag == "only" || combined.contains("מהדרין") || combined.contains("כשר") ->
+                            if (combined.contains("מהדרין")) "כשר למהדרין" else "כשר (לפי תג)"
+                        kosherTag == "no" -> "לא כשר"
+                        else -> "בדוק תעודת כשרות במקום"
+                    }
+                    val street = tags.optString("addr:street", "")
+                    val house = tags.optString("addr:housenumber", "")
+                    val city = tags.optString("addr:city", "")
+                    val addr = listOf(listOf(street, house).filter { it.isNotBlank() }.joinToString(" "), city).filter { it.isNotBlank() }.joinToString(", ")
+                    out.add(FoodSpotItem(name, pLat, pLon, dist, dairyMeat, kashrut, addr))
+                }
             }
-            val kosherTag = tags.optString("kosher", "").ifBlank { tags.optString("diet:kosher", "") }.lowercase()
-            val certTag = tags.optString("kosher:certification", "").ifBlank { tags.optString("religion:kosher", "") }.trim()
-            val kashrut = when {
-                certTag.isNotBlank() -> "כשר ($certTag)"
-                kosherTag == "yes" || kosherTag == "only" || combined.contains("מהדרין") || combined.contains("בד\"ץ") || combined.contains("כשר") ->
-                    if (combined.contains("מהדרין") || combined.contains("בד\"ץ")) "כשר למהדרין" else "כשר (לפי תג)"
-                kosherTag == "no" -> "לא כשר"
-                else -> "בדוק תעודת כשרות במקום"
-            }
-            val street = tags.optString("addr:street", "")
-            val house = tags.optString("addr:housenumber", "")
-            val city = tags.optString("addr:city", "")
-            val addr = listOf(listOf(street, house).filter { it.isNotBlank() }.joinToString(" "), city).filter { it.isNotBlank() }.joinToString(", ")
-            out.add(FoodSpotItem(name, pLat, pLon, dist, dairyMeat, kashrut, addr))
         }
-        out.sortedBy { it.distanceMeters }.distinctBy { it.name }.take(20)
-    } catch (_: Throwable) {
-        emptyList()
+    } catch (_: Throwable) {}
+
+    // Nominatim fallback if Overpass returned nothing
+    if (out.isEmpty()) {
+        val d = 0.025
+        val vb = "${lon - d},${lat + d},${lon + d},${lat - d}"
+        for (qWord in listOf("מסעדה", "פיצה", "מאפייה")) {
+            try {
+                val nUrl = "https://nominatim.openstreetmap.org/search?q=" + URLEncoder.encode(qWord, "UTF-8") +
+                    "&format=json&viewbox=$vb&bounded=1&limit=8&accept-language=he"
+                val nBody = mapHttpClient.newCall(Request.Builder().url(nUrl).header("User-Agent", "JarvisAI/1.0").build()).execute().use { r ->
+                    if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                }
+                if (nBody.trim().startsWith("[")) {
+                    val arr = JSONArray(nBody)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val disp = o.optString("display_name", "").split(",").firstOrNull()?.trim().orEmpty()
+                        val pLat = o.optString("lat", "").toDoubleOrNull() ?: continue
+                        val pLon = o.optString("lon", "").toDoubleOrNull() ?: continue
+                        if (disp.isBlank()) continue
+                        val dist = haversineMeters(lat, lon, pLat, pLon)
+                        val dm = if (qWord == "פיצה" || qWord == "מאפייה") "חלבי" else "פרווה / לא צוין"
+                        out.add(FoodSpotItem(disp, pLat, pLon, dist, dm, "בדוק תעודת כשרות במקום", ""))
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
     }
+    return out.sortedBy { it.distanceMeters }.distinctBy { it.name }.take(20)
 }
 
 private fun fetchBusToFoodSpot(uLat: Double, uLon: Double, dLat: Double, dLon: Double, placeName: String): String {

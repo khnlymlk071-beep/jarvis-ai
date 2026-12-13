@@ -59,6 +59,7 @@ class JarvisBackgroundService : Service() {
         try { stopService(Intent(this, JarvisOverlayService::class.java)) } catch (_: Throwable) {}
         startScreenOffLoop()
         startRedAlertMonitor()
+        startUltronDeparturePredictor()
     }
 
     private fun startScreenOffLoop() {
@@ -205,6 +206,125 @@ class JarvisBackgroundService : Service() {
         }
     }
 
+
+    private fun startUltronDeparturePredictor() {
+        serviceScope.launch(Dispatchers.IO) {
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val alertedKeys = HashSet<String>()
+            delay(20_000L)
+            while (isActive) {
+                try {
+                    val hasCal = androidx.core.content.ContextCompat.checkSelfPermission(
+                        this@JarvisBackgroundService,
+                        android.Manifest.permission.READ_CALENDAR
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val hasLoc = androidx.core.content.ContextCompat.checkSelfPermission(
+                        this@JarvisBackgroundService,
+                        android.Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                        androidx.core.content.ContextCompat.checkSelfPermission(
+                            this@JarvisBackgroundService,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+                    if (hasCal && hasLoc) {
+                        val lm = getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+                        val loc = try {
+                            lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+                                ?: lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+                        } catch (_: SecurityException) { null }
+
+                        if (loc != null) {
+                            val now = System.currentTimeMillis()
+                            val startWin = now + 10 * 60_000L
+                            val endWin = now + 120 * 60_000L
+                            val builder = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon()
+                            android.content.ContentUris.appendId(builder, startWin)
+                            android.content.ContentUris.appendId(builder, endWin)
+                            val proj = arrayOf(
+                                android.provider.CalendarContract.Instances.EVENT_ID,
+                                android.provider.CalendarContract.Instances.TITLE,
+                                android.provider.CalendarContract.Instances.EVENT_LOCATION,
+                                android.provider.CalendarContract.Instances.BEGIN
+                            )
+                            contentResolver.query(
+                                builder.build(),
+                                proj,
+                                null,
+                                null,
+                                android.provider.CalendarContract.Instances.BEGIN + " ASC"
+                            )?.use { cur ->
+                                while (cur.moveToNext()) {
+                                    val evId = cur.getLong(0)
+                                    val title = cur.getString(1).orEmpty().trim()
+                                    val evLoc = cur.getString(2).orEmpty().trim()
+                                    val beginMs = cur.getLong(3)
+                                    val key = "${evId}_${beginMs}"
+                                    if (evLoc.isNotBlank() && !alertedKeys.contains(key)) {
+                                        val encLoc = java.net.URLEncoder.encode(evLoc, "UTF-8")
+                                        val geoReq = okhttp3.Request.Builder()
+                                            .url("https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=he&q=$encLoc")
+                                            .header("User-Agent", "JarvisAI/1.0")
+                                            .build()
+                                        val geoBody = client.newCall(geoReq).execute().use { r ->
+                                            if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                                        }
+                                        val geoArr = try { org.json.JSONArray(geoBody) } catch (_: Throwable) { org.json.JSONArray() }
+                                        if (geoArr.length() > 0) {
+                                            val first = geoArr.getJSONObject(0)
+                                            val dLat = first.optString("lat").toDoubleOrNull()
+                                            val dLon = first.optString("lon").toDoubleOrNull()
+                                            if (dLat != null && dLon != null) {
+                                                val osrmUrl = "https://router.project-osrm.org/route/v1/driving/${loc.longitude},${loc.latitude};$dLon,$dLat?overview=false"
+                                                val osrmReq = okhttp3.Request.Builder().url(osrmUrl).build()
+                                                val osrmBody = client.newCall(osrmReq).execute().use { r ->
+                                                    if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                                                }
+                                                val routes = try { org.json.JSONObject(osrmBody).optJSONArray("routes") } catch (_: Throwable) { null }
+                                                if (routes != null && routes.length() > 0) {
+                                                    val durSec = routes.getJSONObject(0).optDouble("duration", 0.0)
+                                                    val driveMin = (durSec / 60.0).toInt().coerceAtLeast(3)
+                                                    val minsUntil = ((beginMs - now) / 60_000L).toInt()
+                                                    if (minsUntil <= driveMin + 8) {
+                                                        alertedKeys.add(key)
+                                                        val msg = "אולטרון: יש לך $title בעוד $minsUntil דקות ב-$evLoc. זמן הנסיעה כעת כ-$driveMin דקות, מומלץ לצאת עכשיו."
+                                                        voiceManager.speak(msg, instantLocal = true)
+                                                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                                                        val chId = "jarvis_ultron"
+                                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                                            nm.createNotificationChannel(
+                                                                android.app.NotificationChannel(
+                                                                    chId,
+                                                                    "אולטרון - התראות יציאה",
+                                                                    android.app.NotificationManager.IMPORTANCE_HIGH
+                                                                )
+                                                            )
+                                                        }
+                                                        val n = NotificationCompat.Builder(this@JarvisBackgroundService, chId)
+                                                            .setSmallIcon(android.R.drawable.ic_dialog_map)
+                                                            .setContentTitle("אולטרון • זמן לצאת ל-$title")
+                                                            .setContentText(msg)
+                                                            .setStyle(NotificationCompat.BigTextStyle().bigText(msg))
+                                                            .setAutoCancel(true)
+                                                            .build()
+                                                        nm.notify((evId % 10000).toInt() + 5500, n)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {}
+                delay(4 * 60_000L)
+            }
+        }
+    }
 
     private fun startRedAlertMonitor() {
         serviceScope.launch(Dispatchers.IO) {

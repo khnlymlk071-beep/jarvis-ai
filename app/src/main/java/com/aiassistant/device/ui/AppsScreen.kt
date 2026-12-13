@@ -122,6 +122,40 @@ fun AppsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val silentWatch by AssistantNotificationListenerService.silentWatchFlow.collectAsState()
+            if (silentWatch != null) {
+                val sw = silentWatch!!
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF1F162B)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("ULTRON • Silent Watcher", style = MaterialTheme.typography.titleSmall, color = androidx.compose.ui.graphics.Color(0xFFFFD54F))
+                            Text(sw.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FilledTonalButton(onClick = {
+                            viewModel.requestedMapSubTab.value = if (sw.type == "bus") 2 else 0
+                            viewModel.requestedMapQuery.value = sw.query
+                            AssistantNotificationListenerService.silentWatchFlow.value = null
+                            onOpenMapsHub()
+                        }) {
+                            Text(if (sw.type == "bus") "בדוק קו" else "נווט")
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        FilledTonalButton(onClick = { AssistantNotificationListenerService.silentWatchFlow.value = null }) {
+                            Text("×")
+                        }
+                    }
+                }
+            }
+
             // 0. Nearby Food & Kashrut Card (replaces God's Eye UI; security alerts run silently in background)
             Card(
                 shape = RoundedCornerShape(16.dp),

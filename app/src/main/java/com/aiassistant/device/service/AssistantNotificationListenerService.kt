@@ -61,6 +61,31 @@ class AssistantNotificationListenerService : NotificationListenerService() {
         val isTargetAutoReplyChat = isGoogleChat || (isTikTok && isRazHadad)
         val dedupKey = "${sbn.key}:$title:$text"
 
+        val combinedText = "$title $text"
+        val busMatch = rxBusWatch.find(combinedText)
+        if (busMatch != null) {
+            val lineNum = busMatch.groupValues[1]
+            silentWatchFlow.value = SilentWatchItem(
+                type = "bus",
+                label = "זוהה קו $lineNum מהתראה ($title)",
+                query = lineNum,
+                sourceTitle = title,
+                timestamp = System.currentTimeMillis()
+            )
+        } else {
+            val addrMatch = rxAddrWatch.find(combinedText)
+            if (addrMatch != null) {
+                val addr = addrMatch.value.trim()
+                silentWatchFlow.value = SilentWatchItem(
+                    type = "place",
+                    label = "זוהתה כתובת: $addr ($title)",
+                    query = addr,
+                    sourceTitle = title,
+                    timestamp = System.currentTimeMillis()
+                )
+            }
+        }
+
         if (prefs.apiKey.isNotBlank()) {
             val urlMatch = rxUrl.find(text)
             if (urlMatch != null) {
@@ -297,6 +322,10 @@ class AssistantNotificationListenerService : NotificationListenerService() {
         private val rxScriptStyle: Regex = Regex("(?is)<(script|style)[^>]*>.*?</\\1>")
         private val rxHtmlTags: Regex = Regex("<[^>]+>")
         private val rxMultiSpace: Regex = Regex("\\s+")
+        private val rxBusWatch: Regex = Regex("(?:קו|אוטובוס)\\s+(\\d{1,3})")
+        private val rxAddrWatch: Regex = Regex("(?:רחוב|רח'|שד'|שדרות|סמטת)\\s+[\\u0590-\\u05FF0-9'\u0022\\-\\s]{3,26}")
+        data class SilentWatchItem(val type: String, val label: String, val query: String, val sourceTitle: String, val timestamp: Long)
+        val silentWatchFlow = kotlinx.coroutines.flow.MutableStateFlow<SilentWatchItem?>(null)
 
         fun getRecentNotifications(limit: Int): JSONObject {
             val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())

@@ -456,11 +456,11 @@ class QuickCommandReceiver : BroadcastReceiver() {
 
         fun buildQuickRemoteViews(context: Context): android.widget.RemoteViews {
             val rv = android.widget.RemoteViews(context.packageName, com.aiassistant.device.R.layout.notif_quick_bar)
-            val botPi = android.app.PendingIntent.getBroadcast(
+            val botPi = android.app.PendingIntent.getActivity(
                 context, 4209,
-                Intent(context, QuickCommandReceiver::class.java).apply {
-                    action = ACTION_QUICK_BOT_OPEN
-                    setPackage(context.packageName)
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    putExtra("open_tab", 0)
                 },
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
             )
@@ -472,11 +472,12 @@ class QuickCommandReceiver : BroadcastReceiver() {
                 },
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
             )
-            val shazamPi = android.app.PendingIntent.getBroadcast(
+            val shazamPi = android.app.PendingIntent.getActivity(
                 context, 4208,
-                Intent(context, QuickCommandReceiver::class.java).apply {
-                    action = ACTION_QUICK_SHAZAM
-                    setPackage(context.packageName)
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    putExtra("open_tab", 8)
+                    putExtra("shazam_auto_start", true)
                 },
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
             )

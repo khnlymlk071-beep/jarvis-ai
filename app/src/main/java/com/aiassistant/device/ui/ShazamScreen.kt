@@ -136,7 +136,12 @@ fun ShazamScreen(
         label = "pulse"
     )
 
+    var wasInternalPlayingBeforeShazam by remember { mutableStateOf(false) }
+
     suspend fun finishIdentify(wavB64: String?, failMsg: String) {
+        if (wasInternalPlayingBeforeShazam && !com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow) {
+            com.aiassistant.device.tools.InternalMusicPlayer.resume(context)
+        }
         if (wavB64 == null) {
             isListening = false
             statusText = failMsg
@@ -229,6 +234,7 @@ fun ShazamScreen(
 
     fun startRecognize() {
         if (isListening) return
+        wasInternalPlayingBeforeShazam = com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow
         if (captureInternalAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 statusText = "חסרה הרשאת מיקרופון/שמע — אשר בהרשאות."
