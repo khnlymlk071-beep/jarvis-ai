@@ -883,9 +883,9 @@ fun MapsTransitScreen(
                                     }
                                     val filteredFood = foodSpots.filter {
                                         foodFilter == "הכל" ||
-                                            (foodFilter == "חלבי" && it.category.contains("חלבי")) ||
-                                            (foodFilter == "בשרי" && it.category.contains("בשרי")) ||
-                                            (foodFilter == "כשר" && it.kosherLabel.contains("כשר"))
+                                            (foodFilter == "חלבי" && it.dairyMeat.contains("חלבי")) ||
+                                            (foodFilter == "בשרי" && it.dairyMeat.contains("בשרי")) ||
+                                            (foodFilter == "כשר" && it.kashrut.contains("כשר"))
                                     }
                                     filteredFood.forEach { spot ->
                                         Card(
@@ -894,8 +894,8 @@ fun MapsTransitScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text("${spot.name} (${spot.distMeters} מ׳)", style = MaterialTheme.typography.titleSmall, color = Color.White)
-                                                Text("${spot.category} • ${spot.kosherLabel}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF00E676))
+                                                Text("${spot.name} (${spot.distanceMeters} מ׳)", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                                                Text("${spot.dairyMeat} • ${spot.kashrut}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF00E676))
                                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                                     FilledTonalButton(
                                                         onClick = {

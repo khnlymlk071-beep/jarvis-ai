@@ -163,6 +163,7 @@ fun ShazamScreen(
         }
     }
 
+    var micFallbackAction: (() -> Unit)? = null
     val projectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { res ->
@@ -182,7 +183,7 @@ fun ShazamScreen(
                 }
                 if (wavB64 == null) {
                     isListening = false
-                    startMicRecognize()
+                    micFallbackAction?.invoke()
                 } else {
                     finishIdentify(wavB64, "לא הצלחתי לקלוט שמע פנימי.")
                 }
@@ -236,6 +237,8 @@ fun ShazamScreen(
             finishIdentify(wavB64, "לא הצלחתי להקליט אודיו מהמיקרופון.")
         }
     }
+
+    micFallbackAction = { startMicRecognize() }
 
     fun startRecognize() {
         if (isListening) return
