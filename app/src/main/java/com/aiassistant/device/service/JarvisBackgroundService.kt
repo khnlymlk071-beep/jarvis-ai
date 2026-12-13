@@ -200,8 +200,12 @@ class JarvisBackgroundService : Service() {
             val ch = NotificationChannel(
                 CHANNEL_ID,
                 "J.A.R.V.I.S. Always-On Service",
-                NotificationManager.IMPORTANCE_LOW
-            )
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            }
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
     }
@@ -423,15 +427,16 @@ class JarvisBackgroundService : Service() {
     private fun buildNotification(): Notification {
         val intent = Intent(this, MainActivity::class.java)
         val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-        val rv = QuickCommandReceiver.buildQuickRemoteViews(this)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setCustomContentView(rv)
-            .setCustomBigContentView(rv)
+            .setContentTitle("J.A.R.V.I.S.")
+            .setContentText("פעיל ברקע")
             .setContentIntent(pi)
-            .addAction(QuickCommandReceiver.buildQuickReplyAction(this))
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
             .build()
     }
 
@@ -445,7 +450,7 @@ class JarvisBackgroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        const val CHANNEL_ID = "jarvis_bg_channel"
+        const val CHANNEL_ID = "jarvis_bg_min_v2"
         const val NOTIF_ID = 4201
         @Volatile
         var isForegroundMicBusy: Boolean = false

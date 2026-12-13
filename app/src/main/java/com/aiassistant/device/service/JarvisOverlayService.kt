@@ -504,19 +504,15 @@ class QuickCommandReceiver : BroadcastReceiver() {
                     context, 4206, openIntent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                 )
-                val rv = buildQuickRemoteViews(context)
                 val builder = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                    .setCustomContentView(rv)
-                    .setCustomBigContentView(rv)
-                    .addAction(buildQuickReplyAction(context))
+                    .setContentTitle("J.A.R.V.I.S.")
+                    .setContentText(statusText.ifBlank { "פעיל ברקע" })
                     .setContentIntent(openPi)
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
-                if (statusText.isNotBlank()) {
-                    builder.setContentText(statusText)
-                }
-                nm.notify(NOTIF_ID, builder.build())
+                    .setSilent(true)
+                // Idle notification suppressed per user preference
             } catch (_: Throwable) {}
         }
     }
@@ -580,7 +576,7 @@ class DailyCouncilReceiver : BroadcastReceiver() {
                 .setStyle(android.app.Notification.BigTextStyle().bigText(summary))
                 .setAutoCancel(true)
                 .build()
-            nm.notify(2201, notif)
+            // Unsolicited daily council notification suppressed
         } catch (_: Throwable) {}
     }
 

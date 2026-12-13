@@ -238,7 +238,7 @@ class AssistantNotificationListenerService : NotificationListenerService() {
             .setStyle(Notification.BigTextStyle().bigText(summary))
             .setAutoCancel(true)
             .build()
-        nm.notify((System.currentTimeMillis() % 100000).toInt() + 2000, notif)
+        // Unsolicited link summary notification suppressed
     }
 
     private suspend fun handleAutoReply(
