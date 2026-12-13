@@ -390,7 +390,7 @@ fun MapsTransitScreen(
                 lastRecalcLat = userLat
                 lastRecalcLon = userLon
                 val updated = withContext(Dispatchers.IO) {
-                    calculateOsrmRoute(
+                    calculateSmartRoute(
                         myLat = userLat,
                         myLon = userLon,
                         originQuery = "המיקום שלי",
@@ -752,10 +752,9 @@ fun MapsTransitScreen(
                                                             busResult = "מאתר תחנות קרובות למיקומך עבור ${dirs.first().directionLabel}..."
                                                             scope.launch(Dispatchers.IO) {
                                                                 val stops = fetchClosestStopsForLineDirection(
-                                                                    line = busLineText.trim(),
-                                                                    option = dirs.first(),
-                                                                    myLat = userLat,
-                                                                    myLon = userLon
+                                                                    lat = userLat,
+                                                                    lon = userLon,
+                                                                    option = dirs.first()
                                                                 )
                                                                 withContext(Dispatchers.Main) {
                                                                     busNearbyStops = stops
@@ -782,10 +781,9 @@ fun MapsTransitScreen(
                                                         busResult = "מאתר תחנות קרובות עבור ${dir.directionLabel}..."
                                                         scope.launch(Dispatchers.IO) {
                                                             val stops = fetchClosestStopsForLineDirection(
-                                                                line = busLineText.trim(),
-                                                                option = dir,
-                                                                myLat = userLat,
-                                                                myLon = userLon
+                                                                lat = userLat,
+                                                                lon = userLon,
+                                                                option = dir
                                                             )
                                                             withContext(Dispatchers.Main) {
                                                                 busNearbyStops = stops
