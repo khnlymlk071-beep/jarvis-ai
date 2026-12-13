@@ -422,8 +422,7 @@ fun MapsTransitScreen(
                     listOf("משטרה" to "דיווח משטרה בהמשך הדרך", "סכנה" to "דיווח סכנה על הכביש", "פקק" to "דיווח עומס תנועה").forEach { (label, spoken) ->
                         FilledTonalButton(
                             onClick = {
-                                routeResult = "📡 $spoken נשמר במסלול
-" + routeResult
+                                routeResult = "📡 $spoken נשמר במסלול\n" + routeResult
                                 viewModel.voiceManager.speak(spoken, instantLocal = true)
                             },
                             modifier = Modifier.weight(1f).height(28.dp),
@@ -904,7 +903,7 @@ fun MapsTransitScreen(
                             val res = withContext(Dispatchers.IO) { fetchNearbyFoodSpots(userLat, userLon) }
                             foodSpots = res
                             foodLoading = false
-                            foodStatus = if (res.isEmpty()) "לא נמצאו מקומות אוכל ברדיוס 2 ק"מ." else "נמצאו ${res.size} מקומות אוכל קרובים:"
+                            foodStatus = if (res.isEmpty()) "לא נמצאו מקומות אוכל ברדיוס 2 ק\"מ." else "נמצאו ${res.size} מקומות אוכל קרובים:"
                         }
                     }
                     Button(
@@ -918,7 +917,7 @@ fun MapsTransitScreen(
                                 withContext(Dispatchers.Main) {
                                     foodSpots = res
                                     foodLoading = false
-                                    foodStatus = if (res.isEmpty()) "לא נמצאו מקומות אוכל ברדיוס 2 ק"מ." else "נמצאו ${res.size} מקומות אוכל קרובים:"
+                                    foodStatus = if (res.isEmpty()) "לא נמצאו מקומות אוכל ברדיוס 2 ק\"מ." else "נמצאו ${res.size} מקומות אוכל קרובים:"
                                 }
                             }
                         },
@@ -985,8 +984,7 @@ fun MapsTransitScreen(
                                             scope.launch(Dispatchers.IO) {
                                                 val res = calculateSmartRoute(userLat, userLon, "המיקום שלי", "${spot.lat},${spot.lon}", "", isWalking = true)
                                                 withContext(Dispatchers.Main) {
-                                                    walkResult = "${spot.name}
-" + res.summary
+                                                    walkResult = "${spot.name}\n" + res.summary
                                                     routePolyline = res.polyline
                                                     navSteps = res.steps
                                                     destPin = spot.lat to spot.lon
@@ -1011,8 +1009,7 @@ fun MapsTransitScreen(
                                             scope.launch(Dispatchers.IO) {
                                                 val res = calculateSmartRoute(userLat, userLon, "המיקום שלי", "${spot.lat},${spot.lon}", "", isWalking = false)
                                                 withContext(Dispatchers.Main) {
-                                                    routeResult = "${spot.name}
-" + res.summary
+                                                    routeResult = "${spot.name}\n" + res.summary
                                                     routePolyline = res.polyline
                                                     navSteps = res.steps
                                                     destPin = spot.lat to spot.lon
@@ -2113,7 +2110,7 @@ private data class FoodSpotItem(
 
 private fun fetchNearbyFoodSpots(lat: Double, lon: Double): List<FoodSpotItem> {
     return try {
-        val query = "[out:json][timeout:12];(node["amenity"~"restaurant|fast_food|cafe|bakery"](around:2000,$lat,$lon);way["amenity"~"restaurant|fast_food|cafe|bakery"](around:2000,$lat,$lon););out center 40;"
+        val query = "[out:json][timeout:12];(node[\"amenity\"~\"restaurant|fast_food|cafe|bakery\"](around:2000,$lat,$lon);way[\"amenity\"~\"restaurant|fast_food|cafe|bakery\"](around:2000,$lat,$lon););out center 40;"
         val url = "https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8")
         val body = mapHttpClient.newCall(Request.Builder().url(url).header("User-Agent", "JarvisAI/1.0").build()).execute().use { r ->
             if (r.isSuccessful) r.body?.string().orEmpty() else ""
@@ -2140,8 +2137,8 @@ private fun fetchNearbyFoodSpots(lat: Double, lon: Double): List<FoodSpotItem> {
             val certTag = tags.optString("kosher:certification", "").ifBlank { tags.optString("religion:kosher", "") }.trim()
             val kashrut = when {
                 certTag.isNotBlank() -> "כשר ($certTag)"
-                kosherTag == "yes" || kosherTag == "only" || combined.contains("מהדרין") || combined.contains("בד"ץ") || combined.contains("כשר") ->
-                    if (combined.contains("מהדרין") || combined.contains("בד"ץ")) "כשר למהדרין" else "כשר (לפי תג)"
+                kosherTag == "yes" || kosherTag == "only" || combined.contains("מהדרין") || combined.contains("בד\"ץ") || combined.contains("כשר") ->
+                    if (combined.contains("מהדרין") || combined.contains("בד\"ץ")) "כשר למהדרין" else "כשר (לפי תג)"
                 kosherTag == "no" -> "לא כשר"
                 else -> "בדוק תעודת כשרות במקום"
             }
@@ -2179,13 +2176,9 @@ private fun fetchBusToFoodSpot(uLat: Double, uLon: Double, dLat: Double, dLon: D
             }
             val nearestDest = list.sortedBy { it.third }.distinctBy { it.second.ifBlank { it.first } }.take(2)
             if (nearestDest.isEmpty()) "לא נמצאו תחנות צמודות ליעד."
-            else nearestDest.joinToString("
-") { "• תחנת ירידה: ${it.first} (מס' ${it.second}, ${it.third} מ' מ$placeName)" }
+            else nearestDest.joinToString("\n") { "• תחנת ירידה: ${it.first} (מס' ${it.second}, ${it.third} מ' מ$placeName)" }
         } else "לא התקבלו תחנות יעד."
-        "$originInfo
-
-תחנות קרובות ל$placeName:
-$destStopsText"
+        "$originInfo\n\nתחנות קרובות ל$placeName:\n$destStopsText"
     } catch (_: Throwable) {
         "שגיאה בשליפת תחנות ואוטובוסים ל$placeName."
     }
