@@ -2042,7 +2042,7 @@ private fun fetchNext3BusesAtSpecificStop(
     stop: BusStopCandidate
 ): String {
     return try {
-        val cleanLine = line.trim().split(Regex("\s+")).firstOrNull().orEmpty().ifBlank { line.trim() }
+        val cleanLine = line.trim().split(Regex("\\s+")).firstOrNull().orEmpty().ifBlank { line.trim() }
         val ridesUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20asc&limit=120"
         val rb = try {
             busHttpClient.newCall(Request.Builder().url(ridesUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
