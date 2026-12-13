@@ -84,23 +84,35 @@ class ShazamPlaybackCaptureService : Service() {
                     .addMatchingUsage(AudioAttributes.USAGE_GAME)
                     .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                     .build()
-                val sampleRate = 16000
-                val audioFormat = AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                    .build()
-                val minBuf = AudioRecord.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                ).coerceAtLeast(4096)
-                rec = AudioRecord.Builder()
-                    .setAudioFormat(audioFormat)
-                    .setBufferSizeInBytes(minBuf)
-                    .setAudioPlaybackCaptureConfig(config)
-                    .build()
-                if (rec.state != AudioRecord.STATE_INITIALIZED) return null
+                var sampleRate = 44100
+                for (sr in intArrayOf(44100, 48000, 16000)) {
+                    val audioFormat = AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sr)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .build()
+                    val minBuf = AudioRecord.getMinBufferSize(
+                        sr,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT
+                    ).coerceAtLeast(8192)
+                    val candidate = try {
+                        AudioRecord.Builder()
+                            .setAudioFormat(audioFormat)
+                            .setBufferSizeInBytes(minBuf)
+                            .setAudioPlaybackCaptureConfig(config)
+                            .build()
+                    } catch (_: Throwable) { null }
+                    if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                        rec = candidate
+                        sampleRate = sr
+                        break
+                    } else {
+                        try { candidate?.release() } catch (_: Throwable) {}
+                    }
+                }
+                val activeRec = rec ?: return null
+                rec = activeRec
                 val totalSamples = (sampleRate * durationMs) / 1000
                 val pcm = ShortArray(totalSamples)
                 var offset = 0
@@ -109,7 +121,13 @@ class ShazamPlaybackCaptureService : Service() {
                     val read = rec.read(pcm, offset, minOf(1024, totalSamples - offset))
                     if (read > 0) offset += read else break
                 }
-                val bytes = VoiceProfileManager(context, PreferencesManager(context)).pcmToWavBytes(pcm)
+                var maxAmp = 0
+                for (s in pcm) {
+                    val a = kotlin.math.abs(s.toInt())
+                    if (a > maxAmp) maxAmp = a
+                }
+                if (maxAmp < 30) return null
+                val bytes = VoiceProfileManager(context, PreferencesManager(context)).pcmToWavBytes(pcm, sampleRate)
                 Base64.encodeToString(bytes, Base64.NO_WRAP)
             } catch (_: Throwable) {
                 null

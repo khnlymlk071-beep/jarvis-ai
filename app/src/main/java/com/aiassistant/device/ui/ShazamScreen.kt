@@ -177,10 +177,15 @@ fun ShazamScreen(
                         context = context,
                         resultCode = res.resultCode,
                         data = data,
-                        durationMs = 6000
+                        durationMs = 7000
                     )
                 }
-                finishIdentify(wavB64, "לא הצלחתי לקלוט שמע פנימי (בדוק שהשיר מתנגן באפליקציה תומכת).")
+                if (wavB64 == null) {
+                    isListening = false
+                    startMicRecognize()
+                } else {
+                    finishIdentify(wavB64, "לא הצלחתי לקלוט שמע פנימי.")
+                }
             }
         } else {
             isListening = false
@@ -234,7 +239,56 @@ fun ShazamScreen(
 
     fun startRecognize() {
         if (isListening) return
-        wasInternalPlayingBeforeShazam = com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow
+        val internalPlaying = com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow
+        wasInternalPlayingBeforeShazam = internalPlaying
+        if (internalPlaying) {
+            val title = com.aiassistant.device.tools.InternalMusicPlayer.currentTrackTitle
+            val artist = com.aiassistant.device.tools.InternalMusicPlayer.currentTrackArtist
+            val q = listOf(title, artist).filter { it.isNotBlank() && it != "אין שיר מתנגן" }.joinToString(" - ")
+            if (q.isNotBlank()) {
+                scope.launch {
+                    isListening = true
+                    statusText = "מזהה שיר מתנגן ברקע בלי לעצור את המוזיקה..."
+                    val (fullText, songQuery, ytUrl) = viewModel.lookupSongWithShazam(q)
+                    isListening = false
+                    statusText = fullText
+                    identifiedTitle = songQuery.ifBlank { q }
+                    identifiedYtUrl = ytUrl
+                    if (identifiedTitle.isNotBlank()) {
+                        history = (listOf(identifiedTitle to identifiedYtUrl) + history).distinctBy { it.first }.take(8)
+                    }
+                }
+                return
+            }
+        }
+        try {
+            val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
+            val comp = android.content.ComponentName(context, com.aiassistant.device.service.AssistantNotificationListenerService::class.java)
+            val controllers = msm?.getActiveSessions(comp).orEmpty()
+            val playingCtrl = controllers.firstOrNull {
+                it.packageName != context.packageName &&
+                    it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING
+            }
+            val meta = playingCtrl?.metadata
+            val mTitle = meta?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).orEmpty().trim()
+            val mArtist = meta?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).orEmpty().trim()
+            if (mTitle.isNotBlank()) {
+                val q = listOf(mTitle, mArtist).filter { it.isNotBlank() }.joinToString(" - ")
+                scope.launch {
+                    isListening = true
+                    statusText = "מזהה שיר מהאוזנייה בלי לעצור את הנגן..."
+                    val (fullText, songQuery, ytUrl) = viewModel.lookupSongWithShazam(q)
+                    isListening = false
+                    statusText = fullText
+                    identifiedTitle = songQuery.ifBlank { q }
+                    identifiedYtUrl = ytUrl
+                    if (identifiedTitle.isNotBlank()) {
+                        history = (listOf(identifiedTitle to identifiedYtUrl) + history).distinctBy { it.first }.take(8)
+                    }
+                }
+                return
+            }
+        } catch (_: Throwable) {}
         if (captureInternalAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 statusText = "חסרה הרשאת מיקרופון/שמע — אשר בהרשאות."

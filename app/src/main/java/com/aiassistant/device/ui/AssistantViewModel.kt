@@ -2347,8 +2347,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val searchTool = org.json.JSONArray().put(org.json.JSONObject().put("google_search", org.json.JSONObject()))
         val res = apiClient.generateContent(
             apiKey = key,
-            model = "gemini-2.5-flash",
-            systemInstruction = "אתה תחליף Shazam מתקדם המזהה שירים מאודיו ומאתר מיד את השיר ביוטיוב.",
+            model = prefs.modelName.ifBlank { "gemini-2.5-flash" },
+            systemInstruction = "אתה תחליף Shazam מתקדם המזהה שירים מאודיו (מילים, לחן, שפה, קצב) ומאתר מיד את השיר ביוטיוב.",
             contents = contents,
             tools = searchTool,
             disableThinking = true
@@ -2358,6 +2358,33 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val sm = Regex("SONG:\\s*(.+)").find(raw)
         val ym = Regex("YT_URL:\\s*(https?://\\S+)").find(raw)
         val song = sm?.groupValues?.get(1)?.trim().orEmpty()
+        val ytUrl = ym?.groupValues?.get(1)?.trim().orEmpty()
+        val clean = raw.replace(Regex("SONG:.*"), "").replace(Regex("YT_URL:.*"), "").trim()
+        return Triple(clean.ifBlank { song }, song, ytUrl)
+    }
+
+    suspend fun lookupSongWithShazam(query: String): Triple<String, String, String> {
+        val key = prefs.getPrimaryApiKey()
+        if (key.isBlank()) return Triple("מתנגן עכשיו: $query", query, "")
+        val prompt = "השיר שמתנגן כרגע הוא: '$query'. מצא בגוגל את השם הרשמי של השיר והזמר ואת הקישור המדויק ביוטיוב (YouTube). החזר בעברית 2 שורות קצרות ובסוף:\nSONG: שם השיר - שם הזמר\nYT_URL: https://www.youtube.com/watch?v=..."
+        val contents = org.json.JSONArray().put(
+            org.json.JSONObject().put("role", "user")
+                .put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))
+        )
+        val searchTool = org.json.JSONArray().put(org.json.JSONObject().put("google_search", org.json.JSONObject()))
+        val res = apiClient.generateContent(
+            apiKey = key,
+            model = prefs.modelName.ifBlank { "gemini-2.5-flash" },
+            systemInstruction = "אתה מנוע זיהוי מוזיקה המאתר פרטי שיר וקישור יוטיוב מדויק.",
+            contents = contents,
+            tools = searchTool,
+            disableThinking = true
+        )
+        val raw = res.getOrNull()?.text?.trim().orEmpty()
+        if (raw.isBlank()) return Triple("מתנגן עכשיו: $query", query, "")
+        val sm = Regex("SONG:\\s*(.+)").find(raw)
+        val ym = Regex("YT_URL:\\s*(https?://\\S+)").find(raw)
+        val song = sm?.groupValues?.get(1)?.trim().orEmpty().ifBlank { query }
         val ytUrl = ym?.groupValues?.get(1)?.trim().orEmpty()
         val clean = raw.replace(Regex("SONG:.*"), "").replace(Regex("YT_URL:.*"), "").trim()
         return Triple(clean.ifBlank { song }, song, ytUrl)
