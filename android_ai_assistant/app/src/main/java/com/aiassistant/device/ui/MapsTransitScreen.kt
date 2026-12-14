@@ -147,6 +147,8 @@ fun MapsTransitScreen(
     var myLon by remember { mutableStateOf(35.2137) }
     var userLat by remember { mutableStateOf(31.7683) }
     var userLon by remember { mutableStateOf(35.2137) }
+    var userBearing by remember { mutableStateOf(0f) }
+    var followUser by remember { mutableStateOf(true) }
     var destPin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var routePolyline by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
     var mapZoom by remember { mutableIntStateOf(18) }
@@ -208,14 +210,61 @@ fun MapsTransitScreen(
     fun applyBestLocation(loc: android.location.Location) {
         speedKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).toInt().coerceAtLeast(0) else 0
         val curAcc = gpsAccuracyMeters
-        if (curAcc == null || loc.accuracy <= curAcc + 15f || loc.provider == LocationManager.GPS_PROVIDER) {
-            myLat = loc.latitude
-            myLon = loc.longitude
+        if (curAcc == null || loc.accuracy <= curAcc + 25f || loc.provider == LocationManager.GPS_PROVIDER || (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && loc.provider == LocationManager.FUSED_PROVIDER)) {
+            if (loc.hasBearing() && loc.speed > 0.6f) {
+                userBearing = loc.bearing
+            } else {
+                val distRes = FloatArray(2)
+                android.location.Location.distanceBetween(userLat, userLon, loc.latitude, loc.longitude, distRes)
+                if (distRes[0] >= 2.5f) userBearing = (distRes[1] + 360f) % 360f
+            }
             userLat = loc.latitude
             userLon = loc.longitude
+            if (followUser) {
+                myLat = loc.latitude
+                myLon = loc.longitude
+            }
             gpsAccuracyMeters = loc.accuracy.toInt()
             val provLabel = if (loc.provider == LocationManager.GPS_PROVIDER) "GPS" else "רשת"
             locationSourceLabel = "📡 $provLabel (${loc.accuracy.toInt()}מ')"
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val continuousListener = object : android.location.LocationListener {
+            override fun onLocationChanged(loc: android.location.Location) {
+                hasGpsLock = true
+                applyBestLocation(loc)
+            }
+        }
+        try {
+            val fineOk = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_FINE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val coarseOk = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (fineOk || coarseOk) {
+                val providers = buildList {
+                    add(LocationManager.GPS_PROVIDER)
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        add(LocationManager.FUSED_PROVIDER)
+                    }
+                    add(LocationManager.NETWORK_PROVIDER)
+                }
+                for (p in providers) {
+                    if (try { lm.isProviderEnabled(p) } catch (_: Throwable) { false }) {
+                        try {
+                            lm.requestLocationUpdates(p, 800L, 1f, continuousListener, android.os.Looper.getMainLooper())
+                        } catch (_: Throwable) {}
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        onDispose {
+            try { lm.removeUpdates(continuousListener) } catch (_: Throwable) {}
         }
     }
 
@@ -371,21 +420,22 @@ fun MapsTransitScreen(
         var lastRecalcMs = 0L
         var lastRecalcLat = 0.0
         var lastRecalcLon = 0.0
-        while (isLiveNav || (destPin != null && innerTab == 0 && routePolyline.isNotEmpty())) {
-            refreshLocation()
-            if (isLiveNav) {
+        while (isLiveNav || (destPin != null && (innerTab == 0 || innerTab == 1) && routePolyline.isNotEmpty())) {
+            if (isLiveNav && followUser) {
                 myLat = userLat
                 myLon = userLon
-                is3dMode = true
             }
             val dp = destPin
+            val isWalk = (innerTab == 1)
             val now = System.currentTimeMillis()
             val movedMeters = if (lastRecalcLat != 0.0) {
                 val r = FloatArray(1)
                 android.location.Location.distanceBetween(lastRecalcLat, lastRecalcLon, userLat, userLon, r)
                 r[0]
             } else 999f
-            if (dp != null && innerTab == 0 && (now - lastRecalcMs >= 25_000L || movedMeters >= 120f)) {
+            val timeThreshold = if (isWalk) 15_000L else 25_000L
+            val distThreshold = if (isWalk) 35f else 120f
+            if (dp != null && (innerTab == 0 || innerTab == 1) && (now - lastRecalcMs >= timeThreshold || movedMeters >= distThreshold)) {
                 lastRecalcMs = now
                 lastRecalcLat = userLat
                 lastRecalcLon = userLon
@@ -396,16 +446,16 @@ fun MapsTransitScreen(
                         originQuery = "המיקום שלי",
                         destQuery = "${dp.first},${dp.second}",
                         desiredArrival = arrivalTimeText,
-                        isWalking = false
+                        isWalking = isWalk
                     )
                 }
                 if (updated.polyline.size >= 2) {
-                    routeResult = updated.summary
+                    if (isWalk) walkResult = updated.summary else routeResult = updated.summary
                     routePolyline = updated.polyline
                     if (updated.steps.isNotEmpty()) navSteps = updated.steps
                 }
             }
-            kotlinx.coroutines.delay(3000L)
+            kotlinx.coroutines.delay(1500L)
         }
     }
 
@@ -421,9 +471,11 @@ fun MapsTransitScreen(
                 },
                 actions = {
                     IconButton(onClick = {
+                        followUser = true
                         refreshLocation()
                         myLat = userLat
                         myLon = userLon
+                        mapZoom = 18
                     }) {
                         Icon(Icons.Default.MyLocation, contentDescription = "מרכז למיקום שלי")
                     }
@@ -438,19 +490,56 @@ fun MapsTransitScreen(
                 centerLon = myLon,
                 userLat = userLat,
                 userLon = userLon,
+                userBearing = userBearing,
                 zoom = mapZoom,
                 destPin = destPin,
                 routePoints = routePolyline,
                 liveNavBanner = navSteps.firstOrNull() ?: if (isLiveNav) "ניווט חי פעיל — עקוב אחר המסלול" else null,
-                navEtaSummary = if (innerTab == 0 && routePolyline.isNotEmpty()) routeResult.lines().firstOrNull().orEmpty() else "",
+                navEtaSummary = when {
+                    innerTab == 0 && routePolyline.isNotEmpty() -> routeResult.lines().firstOrNull().orEmpty()
+                    innerTab == 1 && routePolyline.isNotEmpty() -> walkResult.lines().firstOrNull().orEmpty()
+                    else -> ""
+                },
                 is3dMode = is3dMode,
                 isCarWazeTab = (innerTab == 0),
                 isWalkingMode = (innerTab == 1 || innerTab == 2),
                 isSatellite = isSatellite,
                 speedKmh = speedKmh,
+                followUser = followUser,
+                hasRoute = routePolyline.size >= 2,
                 onToggle3d = { is3dMode = !is3dMode },
                 onToggleSatellite = { isSatellite = !isSatellite },
+                onRecenter = {
+                    followUser = true
+                    myLat = userLat
+                    myLon = userLon
+                    mapZoom = 18
+                },
+                onFitRoute = {
+                    if (routePolyline.size >= 2) {
+                        followUser = false
+                        val minLat = routePolyline.minOf { it.first }
+                        val maxLat = routePolyline.maxOf { it.first }
+                        val minLon = routePolyline.minOf { it.second }
+                        val maxLon = routePolyline.maxOf { it.second }
+                        myLat = (minLat + maxLat) / 2.0
+                        myLon = (minLon + maxLon) / 2.0
+                        val span = kotlin.math.max(maxLat - minLat, maxLon - minLon)
+                        mapZoom = when {
+                            span > 1.2 -> 9
+                            span > 0.6 -> 10
+                            span > 0.28 -> 11
+                            span > 0.14 -> 12
+                            span > 0.07 -> 13
+                            span > 0.035 -> 14
+                            span > 0.015 -> 15
+                            span > 0.007 -> 16
+                            else -> 17
+                        }
+                    }
+                },
                 onPan = { dLat, dLon ->
+                    followUser = false
                     myLat = (myLat + dLat).coerceIn(-85.0, 85.0)
                     myLon = ((myLon + dLon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
                 },
@@ -600,8 +689,10 @@ fun MapsTransitScreen(
                                                         if (res.polyline.isNotEmpty()) is3dMode = true
                                                         if (res.start != null && res.end != null) {
                                                             destPin = res.end
-                                                            myLat = res.start.first
-                                                            myLon = res.start.second
+                                                            followUser = true
+                                                            isLiveNav = true
+                                                            myLat = userLat
+                                                            myLon = userLon
                                                         }
                                                         isLiveNav = true
                                                         isMapSheetOpen = false
@@ -1090,6 +1181,7 @@ private fun NativeComposeMap(
     centerLon: Double,
     userLat: Double,
     userLon: Double,
+    userBearing: Float = 0f,
     zoom: Int,
     destPin: Pair<Double, Double>?,
     routePoints: List<Pair<Double, Double>>,
@@ -1100,8 +1192,12 @@ private fun NativeComposeMap(
     isWalkingMode: Boolean = false,
     isSatellite: Boolean,
     speedKmh: Int = 0,
+    followUser: Boolean = true,
+    hasRoute: Boolean = false,
     onToggle3d: () -> Unit,
     onToggleSatellite: () -> Unit,
+    onRecenter: () -> Unit = {},
+    onFitRoute: () -> Unit = {},
     onPan: (Double, Double) -> Unit,
     onZoomChange: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -1322,7 +1418,7 @@ private fun NativeComposeMap(
             val ux = (lon2x(userLon, zoom) * tileSize + ox).toFloat()
             val uy = (lat2y(userLat, zoom) * tileSize + oy).toFloat()
             drawCircle(cyan.copy(alpha = (1f - radarPulse) * 0.7f), radius = 14f + 30f * radarPulse, center = Offset(ux, uy), style = Stroke(width = 3.5f))
-            if (!isWalkingMode && routePoints.isNotEmpty()) {
+            if (routePoints.isNotEmpty()) {
                 if (isTacticalWaze) {
                     drawCircle(tacGold.copy(alpha = 0.25f), radius = 26f, center = Offset(ux, uy))
                 }
@@ -1333,8 +1429,12 @@ private fun NativeComposeMap(
                     lineTo(ux - 16f, uy + 14f)
                     close()
                 }
-                drawPath(arrow, if (isTacticalWaze) tacGold else Color(0xFF00E5FF))
-                drawPath(arrow, if (isTacticalWaze) Color(0xFFFFF8E1) else Color.White, style = Stroke(width = 3f))
+                androidx.compose.ui.graphics.drawscope.withTransform({
+                    rotate(degrees = userBearing, pivot = Offset(ux, uy))
+                }) {
+                    drawPath(arrow, if (isTacticalWaze) tacGold else Color(0xFF00E5FF))
+                    drawPath(arrow, if (isTacticalWaze) Color(0xFFFFF8E1) else Color.White, style = Stroke(width = 3f))
+                }
             }
             if (isTacticalWaze) {
                 val bLen = 22f
@@ -1413,7 +1513,7 @@ private fun NativeComposeMap(
             }
         }
 
-        if (isTacticalWaze && navEtaSummary.isNotBlank()) {
+        if (navEtaSummary.isNotBlank()) {
             androidx.compose.material3.Surface(
                 color = Color(0xEB10141A),
                 shape = RoundedCornerShape(10.dp),
@@ -1447,11 +1547,25 @@ private fun NativeComposeMap(
             )
         }
 
-        // Bottom-start 3D / Satellite / zoom controls
+        // Bottom-start 3D / Satellite / Recenter / Route Overview / zoom controls
         Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 126.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            if (!followUser) {
+                FilledTonalButton(
+                    onClick = onRecenter,
+                    modifier = Modifier.height(30.dp).width(68.dp),
+                    contentPadding = PaddingValues(0.dp)
+                ) { Text("מרכז עליי", style = MaterialTheme.typography.labelSmall) }
+            }
+            if (hasRoute) {
+                FilledTonalButton(
+                    onClick = onFitRoute,
+                    modifier = Modifier.height(30.dp).width(68.dp),
+                    contentPadding = PaddingValues(0.dp)
+                ) { Text("כל המסלול", style = MaterialTheme.typography.labelSmall) }
+            }
             FilledTonalButton(
                 onClick = onToggleSatellite,
                 modifier = Modifier.height(30.dp).width(54.dp),
@@ -1618,8 +1732,8 @@ private suspend fun calculateSmartRoute(
 
             if (isWalking) {
                 val stepsText = buildString {
+                    appendLine("הליכה • הגעה ${sdf.format(etaCal.time)} • $durMin דק' ($distKm ק"מ)")
                     appendLine("מרחק הליכה: $distKm קילומטר | זמן משוער: $durLabel")
-                    appendLine("הגעה משוערת: ${sdf.format(etaCal.time)}")
                     appendLine()
                     val legs = route.optJSONArray("legs")
                     val steps = legs?.optJSONObject(0)?.optJSONArray("steps")
