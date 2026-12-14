@@ -9,9 +9,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,7 +68,7 @@ fun AppsScreen(
     onOpenMapsHub: () -> Unit,
     onOpenFileManager: () -> Unit,
     onOpenMusicPlayer: () -> Unit,
-    onOpenGodsEye: () -> Unit,
+    onOpenNearbyFood: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -72,6 +76,30 @@ fun AppsScreen(
     var chatTarget by remember { mutableStateOf("") }
     var chatMessage by remember { mutableStateOf("") }
     var chatStatus by remember { mutableStateOf("") }
+    var arVisionResult by remember { mutableStateOf("") }
+    val appScope = rememberCoroutineScope()
+    val reqArRadar by viewModel.requestedArRadar.collectAsState()
+    val arCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
+        if (bmp != null) {
+            arVisionResult = "סורק פריים במצלמה חיה..."
+            appScope.launch {
+                val out = java.io.ByteArrayOutputStream()
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                val b64 = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+                val analysis = viewModel.analyzeImageWithGodsEye(b64)
+                arVisionResult = analysis
+                if (!analysis.startsWith("שגיאה") && !analysis.startsWith("נדרש")) {
+                    viewModel.voiceManager.speak(analysis.take(220), instantLocal = true)
+                }
+            }
+        }
+    }
+    LaunchedEffect(reqArRadar) {
+        if (reqArRadar) {
+            viewModel.requestedArRadar.value = false
+            arCameraLauncher.launch(null)
+        }
+    }
     val recentNotifs = remember {
         val arr = AssistantNotificationListenerService.getRecentNotifications(8).optJSONArray("notifications")
         buildList {
@@ -101,11 +129,45 @@ fun AppsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 0. God's Eye Tactical Command Card
+            val silentWatch by AssistantNotificationListenerService.silentWatchFlow.collectAsState()
+            if (silentWatch != null) {
+                val sw = silentWatch!!
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF1F162B)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("ULTRON • Silent Watcher", style = MaterialTheme.typography.titleSmall, color = androidx.compose.ui.graphics.Color(0xFFFFD54F))
+                            Text(sw.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FilledTonalButton(onClick = {
+                            viewModel.requestedMapSubTab.value = if (sw.type == "bus") 2 else 0
+                            viewModel.requestedMapQuery.value = sw.query
+                            AssistantNotificationListenerService.silentWatchFlow.value = null
+                            onOpenMapsHub()
+                        }) {
+                            Text(if (sw.type == "bus") "בדוק קו" else "נווט")
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        FilledTonalButton(onClick = { AssistantNotificationListenerService.silentWatchFlow.value = null }) {
+                            Text("×")
+                        }
+                    }
+                }
+            }
+
+            // 0. Nearby Food & Kashrut Card (replaces God's Eye UI; security alerts run silently in background)
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF0A2033)),
-                modifier = Modifier.fillMaxWidth().clickable { onOpenGodsEye() }
+                colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF14241A)),
+                modifier = Modifier.fillMaxWidth().clickable { onOpenNearbyFood() }
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp).fillMaxWidth(),
@@ -113,14 +175,14 @@ fun AppsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Visibility, contentDescription = null, tint = androidx.compose.ui.graphics.Color(0xFF00E5FF))
+                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = androidx.compose.ui.graphics.Color(0xFF00E676))
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("עין אלוהים • GOD'S EYE", style = MaterialTheme.typography.titleMedium, color = androidx.compose.ui.graphics.Color(0xFF00E5FF))
-                            Text("צלילת לוויין, מצלמת HUD, רדאר רשת/BT ותיק מודיעין", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("אוכל קרוב וכשרות", style = MaterialTheme.typography.titleMedium, color = androidx.compose.ui.graphics.Color(0xFF00E676))
+                            Text("חלבי / בשרי / כשרות סביבך + מסלול הליכה, וייז או 3 אוטובוסים", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    FilledTonalButton(onClick = onOpenGodsEye) { Text("הפעל") }
+                    FilledTonalButton(onClick = onOpenNearbyFood) { Text("חפש") }
                 }
             }
 
@@ -161,27 +223,28 @@ fun AppsScreen(
             // 3. Built-in & External Specialist App Tiles
             Text("אפליקציות וכלים", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AppTileCard("גוגל החיצוני", "חיפוש מסך מלא", Icons.Default.Search, Modifier.weight(1f)) {
-                    viewModel.sendMessage("פתח גוגל")
-                }
                 AppTileCard("מנהל קבצים", "קטגוריות ואחסון", Icons.Default.Folder, Modifier.weight(1f)) {
                     onOpenFileManager()
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 AppTileCard("מפות ותחבורה 3D", "וייז + אוטובוסים", Icons.Default.LocationOn, Modifier.weight(1f)) {
                     onOpenMapsHub()
                 }
-                AppTileCard("יוטיוב", "מסך מלא", Icons.Default.SmartDisplay, Modifier.weight(1f)) {
-                    viewModel.sendMessage("פתח יוטיוב")
-                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AppTileCard("טיקטוק", "מסך מלא", Icons.Default.VideoLibrary, Modifier.weight(1f)) {
-                    viewModel.sendMessage("פתח טיקטוק")
+                AppTileCard("רדאר מצלמה (AR)", "תרגום/כשרות/זיהוי", Icons.Default.Search, Modifier.weight(1f)) {
+                    arCameraLauncher.launch(null)
                 }
-                AppTileCard("Play Store", "חנות", Icons.Default.Shop, Modifier.weight(1f)) {
-                    viewModel.sendMessage("פתח Google Play")
+                AppTileCard("תסתכל רגע", "ניתוח מסך בלחיצה", Icons.Default.Visibility, Modifier.weight(1f)) {
+                    viewModel.sendMessage("תסתכל רגע על המסך שלי (capture_screen_visual / read_screen) ונתח או סכם בקצרה.")
+                    onNavigateToChat()
+                }
+            }
+            if (arVisionResult.isNotBlank()) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Text(arVisionResult, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -189,9 +252,7 @@ fun AppsScreen(
                     viewModel.sendMessage("בדוק שירים חדשים")
                     onNavigateToChat()
                 }
-                AppTileCard("הגדרות טלפון", "מערכת", Icons.Default.Settings, Modifier.weight(1f)) {
-                    viewModel.sendMessage("פתח הגדרות")
-                }
+                Spacer(Modifier.weight(1f))
             }
         }
     }

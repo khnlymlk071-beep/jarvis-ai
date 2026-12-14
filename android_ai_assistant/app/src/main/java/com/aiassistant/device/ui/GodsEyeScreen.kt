@@ -76,6 +76,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.material3.Switch
+import androidx.compose.material.icons.filled.SatelliteAlt
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -213,6 +216,17 @@ fun GodsEyeScreen(
     }
     var isSearchingCams by remember { mutableStateOf(false) }
     var camStatus by remember { mutableStateOf("מצלמות ציבוריות מוכנות לצפייה, או הזן עיר/צומת למעלה וחפש מצלמות חיות.") }
+    var detectedCity by remember { mutableStateOf("בני ברק") }
+    var shelterSeconds by remember { mutableIntStateOf(90) }
+    var redAlertLiveEnabled by remember { mutableStateOf(true) }
+    var isCheckingAlerts by remember { mutableStateOf(false) }
+    var redAlertStatus by remember { mutableStateOf("בודק מצב ביטחוני והתרעות פיקוד העורף...") }
+    var redAlertItems by remember { mutableStateOf<List<String>>(emptyList()) }
+    var lastSpokenAlertKey by remember { mutableStateOf("") }
+    var isScanningSats by remember { mutableStateOf(false) }
+    var satTrackResult by remember { mutableStateOf("לחץ לסריקת לוויינים חיים (Starlink, תחנת החלל ISS, Tiangong) מעל ישראל.") }
+    var isScanningLan by remember { mutableStateOf(false) }
+    var lanThreatResult by remember { mutableStateOf("לחץ לסריקת כל המכשירים ומצלמות ה-RTSP ברשת ה-Wi-Fi שלך + רעידות אדמה ומזג אוויר טקטי.") }
 
     val inf = rememberInfiniteTransition(label = "hud")
     val sweepAngle by inf.animateFloat(
@@ -284,9 +298,19 @@ fun GodsEyeScreen(
         scope.launch {
             isBuildingDossier = true
             dossierAddress = null
-            dossierResult = "מצליב מידע על '$q' (אנשי קשר, שיחות, התראות, יומן)..."
-            val (report, foundAddr) = withContext(Dispatchers.IO) { buildTargetDossier(context, q) }
-            dossierResult = report
+            dossierResult = "סורק עומק על '$q' (אנשי קשר, שיחות, SMS, התראות/צ'אט, זיכרון, יומן, Gmail/Drive ורשת)..."
+            val webDeferred = async(Dispatchers.IO) { viewModel.fetchGodsEyeWebIntel(q) }
+            val localDeferred = async(Dispatchers.IO) { buildTargetDossier(context, q) }
+            val (localReport, foundAddr) = localDeferred.await()
+            val webReport = webDeferred.await().first.trim()
+            val combined = buildString {
+                appendLine(localReport)
+                if (webReport.isNotBlank() && !webReport.contains("לא נמצאו תוצאות") && !webReport.contains("שגיאה")) {
+                    appendLine("\n[מודיעין רשת / OSINT]")
+                    appendLine(webReport.take(1400))
+                }
+            }.trim()
+            dossierResult = combined
             dossierAddress = foundAddr
             watchAlerts = AssistantNotificationListenerService.getWatchlistAlerts()
             isBuildingDossier = false
@@ -316,6 +340,60 @@ fun GodsEyeScreen(
                 camStatus = "לא אותרו קישורים נוספים, מוצגות המצלמות הציבוריות המובנות."
             }
             isSearchingCams = false
+        }
+    }
+
+    fun checkRedAlerts(speakIfHit: Boolean = true) {
+        scope.launch {
+            isCheckingAlerts = true
+            val city = withContext(Dispatchers.IO) { reverseGeocodeCity(lat, lon) }
+            if (city.isNotBlank()) {
+                detectedCity = city
+                shelterSeconds = lookupShelterSeconds(city)
+            }
+            val (status, items, activeAlertCity) = withContext(Dispatchers.IO) {
+                fetchPikudHaOrefAndTzevaAdom(detectedCity, shelterSeconds)
+            }
+            redAlertStatus = status
+            redAlertItems = items
+            if (speakIfHit && activeAlertCity != null) {
+                val key = "$activeAlertCity|${items.firstOrNull().orEmpty()}"
+                if (key != lastSpokenAlertKey) {
+                    lastSpokenAlertKey = key
+                    viewModel.voiceManager.speak(activeAlertCity, instantLocal = true)
+                }
+            }
+            isCheckingAlerts = false
+        }
+    }
+
+    fun runSatelliteTrack() {
+        scope.launch {
+            isScanningSats = true
+            satTrackResult = "מושך נתוני מסלול חיים מ-CelesTrak (ISS + Starlink)..."
+            val res = withContext(Dispatchers.IO) { fetchLiveSatellitesIntel(lat, lon) }
+            satTrackResult = res
+            isScanningSats = false
+        }
+    }
+
+    fun runLanAndThreatScan() {
+        scope.launch {
+            isScanningLan = true
+            lanThreatResult = "סורק מכשירים ופורטים ברשת ה-Wi-Fi + נתוני סייסמוגרף ומזג אוויר..."
+            val res = withContext(Dispatchers.IO) { fetchLanAndGlobalThreats(context, lat, lon) }
+            lanThreatResult = res
+            isScanningLan = false
+        }
+    }
+
+    LaunchedEffect(redAlertLiveEnabled, lat, lon) {
+        if (redAlertLiveEnabled) {
+            checkRedAlerts(speakIfHit = true)
+            while (redAlertLiveEnabled) {
+                kotlinx.coroutines.delay(10_000L)
+                checkRedAlerts(speakIfHit = true)
+            }
         }
     }
 
@@ -482,6 +560,9 @@ fun GodsEyeScreen(
                 Tab(selected = modeTab == 3, onClick = { modeTab = 3 }, text = { Text("תיק ומעקב") }, icon = { Icon(Icons.Default.PersonSearch, null) })
                 Tab(selected = modeTab == 4, onClick = { modeTab = 4 }, text = { Text("טיסות חי") }, icon = { Icon(Icons.Default.AirplanemodeActive, null) })
                 Tab(selected = modeTab == 5, onClick = { modeTab = 5 }, text = { Text("מצלמות חיות") }, icon = { Icon(Icons.Default.Videocam, null) })
+                Tab(selected = modeTab == 6, onClick = { modeTab = 6 }, text = { Text("צבע אדום") }, icon = { Icon(Icons.Default.Warning, null, tint = Color(0xFFFF5252)) })
+                Tab(selected = modeTab == 7, onClick = { modeTab = 7 }, text = { Text("לוויינים חי") }, icon = { Icon(Icons.Default.SatelliteAlt, null) })
+                Tab(selected = modeTab == 8, onClick = { modeTab = 8 }, text = { Text("רשת + סייסמי") }, icon = { Icon(Icons.Default.Wifi, null) })
             }
 
             when (modeTab) {
@@ -821,6 +902,19 @@ fun GodsEyeScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(if (isSearchingCams) "מאתר שידורים חיים..." else "חפש מצלמות חיות עבור '${targetQuery.ifBlank { "ישראל" }}'")
                     }
+                    FilledTonalButton(
+                        onClick = {
+                            liveCams = listOf(
+                                "נתיבי ישראל — מצלמות תנועה ארציות" to "https://www.iroads.co.il/",
+                                "נתיבי איילון — מפת מצלמות ועומסים" to "https://www.ayalonhw.co.il/",
+                                "Waze Live Map — דיווחי תנועה וצמתים" to "https://www.waze.com/live-map"
+                            )
+                            camStatus = "נפתחו פורטלי מצלמות תנועה חיים (נתיבי ישראל / איילון / Waze)."
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("מצלמות נתיבי ישראל, איילון ותנועה חיה")
+                    }
                     Text(camStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     liveCams.forEach { (camName, camUrl) ->
                         Card(
@@ -850,6 +944,86 @@ fun GodsEyeScreen(
                                 Text("צפה ▶", color = neonGreen, fontWeight = FontWeight.Bold)
                             }
                         }
+                    }
+                }
+                6 -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF220A10)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.5.dp, Color(0xFFFF5252), RoundedCornerShape(14.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("מגן פיקוד העורף • צבע אדום חי", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                            Text("אזור מזוהה: $detectedCity | זמן התגוננות לממ״ד: $shelterSeconds שניות", color = Color.White, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("ניטור חי ברקע + התראה קולית", color = Color(0xFFFFCDD2), style = MaterialTheme.typography.bodySmall)
+                                Switch(checked = redAlertLiveEnabled, onCheckedChange = { redAlertLiveEnabled = it })
+                            }
+                            Button(
+                                onClick = { checkRedAlerts(speakIfHit = true) },
+                                enabled = !isCheckingAlerts,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F), contentColor = Color.White)
+                            ) {
+                                Icon(Icons.Default.Warning, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (isCheckingAlerts) "בודק מול פיקוד העורף..." else "בדוק התרעות והנחיות מקדימות עכשיו")
+                            }
+                        }
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(redAlertStatus, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            redAlertItems.take(15).forEach { line ->
+                                Text(line, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                7 -> {
+                    Button(
+                        onClick = { runSatelliteTrack() },
+                        enabled = !isScanningSats,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = cyan, contentColor = Color(0xFF041420))
+                    ) {
+                        Icon(Icons.Default.SatelliteAlt, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isScanningSats) "סורק מסלולי לוויינים..." else "סרוק לוויינים חיים (ISS + Starlink)")
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(satTrackResult, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+                    }
+                }
+                8 -> {
+                    Button(
+                        onClick = { runLanAndThreatScan() },
+                        enabled = !isScanningLan,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = neonGreen, contentColor = Color(0xFF041420))
+                    ) {
+                        Icon(Icons.Default.Wifi, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isScanningLan) "סורק רשת ומצלמות LAN..." else "סרוק Wi-Fi (מכשירים/מצלמות) + רעידות אדמה")
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(lanThreatResult, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
                     }
                 }
             }
@@ -923,7 +1097,7 @@ private fun GodsEyeSatelliteCanvas(lat: Double, lon: Double, zoom: Int, pulse: F
                 val bmp = tilesMap["sat/$zoom/$tx/$ty"] ?: continue
                 val drawX = (w / 2f - fracX * tileSize + dx * tileSize).toInt()
                 val drawY = (h / 2f - fracY * tileSize + dy * tileSize).toInt()
-                drawImage(bmp, dstOffset = IntOffset(drawX, drawY), dstSize = IntSize(tileSize + 1, tileSize + 1))
+                drawImage(bmp, dstOffset = IntOffset(drawX, drawY), dstSize = IntSize(tileSize + 1, tileSize + 1), filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
             }
         }
 
@@ -1090,7 +1264,7 @@ private suspend fun scanLocalNetworkAndBluetooth(context: Context): Pair<List<Ra
         val f = File("/proc/net/arp")
         if (f.exists() && f.canRead()) {
             f.readLines().drop(1).mapNotNull { line ->
-                val cols = line.trim().split(Regex("\s+"))
+                val cols = line.trim().split(Regex("\\s+"))
                 if (cols.size >= 4) cols[0] to cols[3] else null
             }.toMap()
         } else emptyMap()
@@ -1191,17 +1365,23 @@ private fun fetchLiveAircraftRadar(lat: Double, lon: Double): Pair<List<AirFligh
     return flights to status
 }
 
-private fun buildTargetDossier(context: Context, query: String): Pair<String, String?> {
+private suspend fun buildTargetDossier(context: Context, query: String): Pair<String, String?> {
     val sb = StringBuilder()
     var foundAddress: String? = null
-    sb.appendLine("=== תיק מודיעין: $query ===")
+    val phoneDigits = mutableListOf<String>()
+    sb.appendLine("=== תיק מודיעין עומק: $query ===")
+
+    // 1. Local Contacts
     try {
         val contacts = ContactsTool(context).searchContacts(query).optJSONArray("contacts")
         if (contacts != null && contacts.length() > 0) {
-            sb.appendLine("\n[אנשי קשר]")
-            for (i in 0 until minOf(3, contacts.length())) {
+            sb.appendLine("\n[אנשי קשר במכשיר]")
+            for (i in 0 until minOf(5, contacts.length())) {
                 val c = contacts.getJSONObject(i)
-                sb.appendLine("• ${c.optString("name")} | טלפון: ${c.optString("phone")}")
+                val ph = c.optString("phone")
+                val digits = ph.filter { it.isDigit() }
+                if (digits.length >= 7) phoneDigits.add(digits.takeLast(7))
+                sb.appendLine("• ${c.optString("name")} | טלפון: $ph")
                 val addr = c.optString("address", "").trim()
                 if (addr.isNotBlank()) {
                     sb.appendLine("  כתובת: $addr")
@@ -1211,64 +1391,355 @@ private fun buildTargetDossier(context: Context, query: String): Pair<String, St
         }
     } catch (_: Throwable) {}
 
+    fun matchesTarget(text: String): Boolean {
+        if (text.contains(query, ignoreCase = true)) return true
+        val norm = text.filter { it.isDigit() }
+        return phoneDigits.any { norm.contains(it) }
+    }
+
+    // 2. Call Log (100 recent)
     try {
-        val calls = CallLogTool(context).getRecentCalls(25).optJSONArray("calls")
+        val calls = CallLogTool(context).getRecentCalls(100).optJSONArray("calls")
         val matchedCalls = mutableListOf<String>()
         if (calls != null) {
             for (i in 0 until calls.length()) {
                 val c = calls.getJSONObject(i)
                 val name = c.optString("name", "")
                 val num = c.optString("number", "")
-                if (name.contains(query, ignoreCase = true) || num.contains(query, ignoreCase = true)) {
+                if (matchesTarget(name) || matchesTarget(num)) {
                     matchedCalls.add("• ${c.optString("type")} ${name.ifBlank { num }} (${c.optString("date")})")
                 }
             }
         }
         if (matchedCalls.isNotEmpty()) {
-            sb.appendLine("\n[שיחות אחרונות]")
-            matchedCalls.take(4).forEach { sb.appendLine(it) }
+            sb.appendLine("\n[יומן שיחות]")
+            matchedCalls.take(6).forEach { sb.appendLine(it) }
         }
     } catch (_: Throwable) {}
 
+    // 3. SMS Messages (100 recent)
     try {
-        val notifs = AssistantNotificationListenerService.getRecentNotifications(25).optJSONArray("notifications")
+        val msgs = com.aiassistant.device.tools.SmsTool(context).readRecentSms(100).optJSONArray("messages")
+        val matchedSms = mutableListOf<String>()
+        if (msgs != null) {
+            for (i in 0 until msgs.length()) {
+                val m = msgs.getJSONObject(i)
+                val addr = m.optString("address", "")
+                val body = m.optString("body", "")
+                if (matchesTarget(addr) || body.contains(query, ignoreCase = true)) {
+                    matchedSms.add("• $addr: ${body.take(110)}")
+                }
+            }
+        }
+        if (matchedSms.isNotEmpty()) {
+            sb.appendLine("\n[הודעות SMS]")
+            matchedSms.take(6).forEach { sb.appendLine(it) }
+        }
+    } catch (_: Throwable) {}
+
+    // 4. Live Notifications (WhatsApp, Google Chat, Gmail, Telegram - 100 recent)
+    try {
+        val notifs = AssistantNotificationListenerService.getRecentNotifications(100).optJSONArray("notifications")
         val matchedNotifs = mutableListOf<String>()
         if (notifs != null) {
             for (i in 0 until notifs.length()) {
                 val n = notifs.getJSONObject(i)
                 val title = n.optString("title", "")
                 val txt = n.optString("text", "")
-                if (title.contains(query, ignoreCase = true) || txt.contains(query, ignoreCase = true)) {
-                    matchedNotifs.add("• $title: $txt")
+                val pkg = n.optString("package", "").substringAfterLast('.')
+                if (matchesTarget(title) || txt.contains(query, ignoreCase = true)) {
+                    matchedNotifs.add("• [$pkg] $title: ${txt.take(120)}")
                 }
             }
         }
         if (matchedNotifs.isNotEmpty()) {
-            sb.appendLine("\n[התראות והודעות אחרונות]")
-            matchedNotifs.take(4).forEach { sb.appendLine(it) }
+            sb.appendLine("\n[התראות / וואטסאפ / גוגל צ'אט]")
+            matchedNotifs.take(8).forEach { sb.appendLine(it) }
         }
     } catch (_: Throwable) {}
 
+    // 5. Jarvis Memory & Chat History
     try {
-        val events = CalendarTool(context).listUpcomingEvents(7).optJSONArray("events")
+        val mem = com.aiassistant.device.data.MemoryManager(context)
+        val chatHist = mem.getChatHistoryFormatted(query, 15).trim()
+        val facts = mem.getAllFactsFormatted().lines().filter { it.contains(query, ignoreCase = true) }
+        val daily = mem.getDailyConversations().lines().filter { it.contains(query, ignoreCase = true) }
+        if (chatHist.isNotBlank() && !chatHist.contains("אין היסטוריה")) {
+            sb.appendLine("\n[היסטוריית שיחות בזיכרון]")
+            sb.appendLine(chatHist.take(500))
+        }
+        if (facts.isNotEmpty() || daily.isNotEmpty()) {
+            sb.appendLine("\n[עובדות ותיעוד שמור]")
+            facts.take(5).forEach { sb.appendLine("• $it") }
+            daily.take(4).forEach { sb.appendLine("• $it") }
+        }
+    } catch (_: Throwable) {}
+
+    // 6. Local Calendar (30 days)
+    try {
+        val events = CalendarTool(context).listUpcomingEvents(30).optJSONArray("events")
         val matchedEv = mutableListOf<String>()
         if (events != null) {
             for (i in 0 until events.length()) {
                 val e = events.getJSONObject(i)
                 val title = e.optString("title", "")
-                if (title.contains(query, ignoreCase = true)) {
+                val desc = e.optString("description", "")
+                if (title.contains(query, ignoreCase = true) || desc.contains(query, ignoreCase = true)) {
                     matchedEv.add("• $title (${e.optString("start")})")
                 }
             }
         }
         if (matchedEv.isNotEmpty()) {
-            sb.appendLine("\n[יומן קרוב]")
-            matchedEv.take(3).forEach { sb.appendLine(it) }
+            sb.appendLine("\n[יומן מכשיר]")
+            matchedEv.take(5).forEach { sb.appendLine(it) }
+        }
+    } catch (_: Throwable) {}
+
+    // 7. Google Workspace (Google Contacts, Gmail, Drive)
+    try {
+        val prefs = com.aiassistant.device.data.PreferencesManager(context)
+        if (prefs.googleOAuthToken.isNotBlank()) {
+            val ws = com.aiassistant.device.tools.GoogleWorkspaceTool(context, prefs)
+            val gContacts = ws.searchGoogleContacts(query).optJSONArray("contacts")
+            if (gContacts != null && gContacts.length() > 0) {
+                sb.appendLine("\n[אנשי קשר בגוגל]")
+                for (i in 0 until minOf(4, gContacts.length())) {
+                    val gc = gContacts.getJSONObject(i)
+                    sb.appendLine("• ${gc.optString("name")} | ${gc.optString("email")} | ${gc.optString("phone")}")
+                }
+            }
+            val gmails = ws.searchGmail(query, 5).optJSONArray("messages")
+            if (gmails != null && gmails.length() > 0) {
+                sb.appendLine("\n[אימיילים ב-Gmail]")
+                for (i in 0 until minOf(5, gmails.length())) {
+                    val gm = gmails.getJSONObject(i)
+                    sb.appendLine("• ${gm.optString("from")}: ${gm.optString("subject")} — ${gm.optString("snippet").take(80)}")
+                }
+            }
+            val drives = ws.searchDriveFiles(query).optJSONArray("files")
+            if (drives != null && drives.length() > 0) {
+                sb.appendLine("\n[קבצים ב-Google Drive]")
+                for (i in 0 until minOf(4, drives.length())) {
+                    val df = drives.getJSONObject(i)
+                    sb.appendLine("• ${df.optString("name")} (${df.optString("mimeType").substringAfterLast('.')})")
+                }
+            }
         }
     } catch (_: Throwable) {}
 
     if (sb.lines().size <= 2) {
-        sb.appendLine("\nלא נמצאו רשומות מקומיות עבור '$query' (נסה שם מדויק יותר או אשר הרשאות אנשי קשר/יומן/שיחות).")
+        sb.appendLine("\nלא נמצאו רשומות מקומיות עבור '$query'.")
     }
     return sb.toString().trim() to foundAddress
+}
+
+
+
+private fun lookupShelterSeconds(city: String): Int {
+    val c = city.trim()
+    return when {
+        c.contains("שדרות") || c.contains("נתיב העשרה") || c.contains("ניר עוז") || c.contains("בארי") || c.contains("כפר עזה") -> 15
+        c.contains("אשקלון") || c.contains("נתיבות") || c.contains("אופקים") || c.contains("נהריה") || c.contains("קריית שמונה") -> 30
+        c.contains("אשדוד") || c.contains("רחובות") || c.contains("ראשון לציון") || c.contains("באר שבע") || c.contains("יבנה") -> 45
+        c.contains("חיפה") || c.contains("קריות") || c.contains("עכו") || c.contains("נתניה") || c.contains("טבריה") -> 60
+        else -> 90
+    }
+}
+
+private fun reverseGeocodeCity(lat: Double, lon: Double): String {
+    return try {
+        val url = "https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lon&format=json&accept-language=he"
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", "JarvisAndroidHUD/58").build()
+        val body = godEyeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        val addr = org.json.JSONObject(body).optJSONObject("address") ?: return ""
+        addr.optString("city").ifBlank { addr.optString("town") }.ifBlank { addr.optString("village") }
+    } catch (_: Throwable) { "" }
+}
+
+private fun fetchPikudHaOrefAndTzevaAdom(city: String, shelterSec: Int): Triple<String, List<String>, String?> {
+    val items = mutableListOf<String>()
+    var activeBanner = "שגרה — אין התרעות פעילות כרגע ($city | $shelterSec שניות לממ״ד)"
+    var urgentSpeak: String? = null
+
+    try {
+        val req = okhttp3.Request.Builder()
+            .url("https://www.oref.org.il/WarningMessages/alert/alerts.json")
+            .header("Referer", "https://www.oref.org.il/")
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("User-Agent", "Mozilla/5.0")
+            .build()
+        val raw = godEyeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        val clean = raw.replace("﻿", "").trim()
+        if (clean.startsWith("{")) {
+            val obj = org.json.JSONObject(clean)
+            val title = obj.optString("title", "התרעת פיקוד העורף")
+            val cat = obj.optString("cat", "1")
+            val arr = obj.optJSONArray("data")
+            if (arr != null && arr.length() > 0) {
+                val areas = (0 until arr.length()).map { arr.getString(it) }
+                val hitCity = areas.any { it.contains(city, ignoreCase = true) }
+                val prefix = when (cat) {
+                    "14" -> "⚠️ התראה מוקדמת (דקות לפני אזעקה)"
+                    "13" -> "✅ האירוע הסתיים"
+                    else -> "🚨 צבע אדום פעיל"
+                }
+                activeBanner = "$prefix: $title (${areas.take(5).joinToString(", ")})"
+                items.add(0, "$prefix | $title — ${areas.joinToString(", ")}")
+                if (hitCity && cat != "13") {
+                    urgentSpeak = if (cat == "14") {
+                        "שימו לב, התקבלה התראה מוקדמת באזור $city. היערכו להיכנס לממ״ד תוך $shelterSec שניות."
+                    } else {
+                        "צבע אדום ב$city! $title. יש להיכנס למרחב מוגן תוך $shelterSec שניות."
+                    }
+                }
+            }
+        }
+    } catch (_: Throwable) {}
+
+    try {
+        val req = okhttp3.Request.Builder()
+            .url("https://api.tzevaadom.co.il/alerts-history")
+            .header("User-Agent", "JarvisAndroidHUD/58")
+            .build()
+        val raw = godEyeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        if (raw.startsWith("[")) {
+            val arr = org.json.JSONArray(raw)
+            for (i in 0 until minOf(12, arr.length())) {
+                val grp = arr.getJSONObject(i)
+                val alerts = grp.optJSONArray("alerts") ?: continue
+                for (j in 0 until minOf(3, alerts.length())) {
+                    val a = alerts.getJSONObject(j)
+                    val citiesArr = a.optJSONArray("cities")
+                    val cList = if (citiesArr != null) (0 until citiesArr.length()).map { citiesArr.getString(it) } else emptyList()
+                    val ts = a.optLong("time", 0L) * 1000L
+                    val tStr = if (ts > 0) java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)) else ""
+                    if (cList.isNotEmpty()) {
+                        items.add("• [$tStr] ${cList.take(4).joinToString(", ")}")
+                    }
+                }
+            }
+        }
+    } catch (_: Throwable) {}
+
+    if (items.isEmpty()) items.add("• לא נרשמו התרעות צבע אדום אחרונות.")
+    return Triple(activeBanner, items, urgentSpeak)
+}
+
+private fun fetchLiveSatellitesIntel(lat: Double, lon: Double): String {
+    val sb = StringBuilder()
+    sb.appendLine("=== לוויינים פעילים מעל ישראל (${String.format("%.2f", lat)}, ${String.format("%.2f", lon)}) ===")
+    try {
+        val stReq = okhttp3.Request.Builder()
+            .url("https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=JSON")
+            .header("User-Agent", "JarvisAndroidHUD/58")
+            .build()
+        val stRaw = godEyeHttp.newCall(stReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        if (stRaw.startsWith("[")) {
+            val arr = org.json.JSONArray(stRaw)
+            sb.appendLine("\n[תחנות חלל]")
+            for (i in 0 until minOf(5, arr.length())) {
+                val o = arr.getJSONObject(i)
+                val name = o.optString("OBJECT_NAME")
+                val mm = o.optDouble("MEAN_MOTION", 15.5)
+                val inc = o.optDouble("INCLINATION", 51.6)
+                val periodMin = 1440.0 / mm.coerceAtLeast(1.0)
+                val altKm = (Math.pow(398600.4418 * Math.pow(periodMin * 60.0 / (2.0 * Math.PI), 2.0), 1.0 / 3.0) - 6371.0).toInt()
+                sb.appendLine("• $name | גובה ~${altKm} ק״מ | נטייה ${String.format("%.1f", inc)}° | ${String.format("%.1f", mm)} הקפות/יום")
+            }
+        }
+    } catch (_: Throwable) {}
+
+    try {
+        val slReq = okhttp3.Request.Builder()
+            .url("https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=JSON")
+            .header("User-Agent", "JarvisAndroidHUD/58")
+            .build()
+        val slRaw = godEyeHttp.newCall(slReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        if (slRaw.startsWith("[")) {
+            val arr = org.json.JSONArray(slRaw)
+            sb.appendLine("\n[מערך Starlink פעיל (${arr.length()} לוויינים במסלול)]")
+            for (i in 0 until minOf(8, arr.length())) {
+                val o = arr.getJSONObject(i)
+                val name = o.optString("OBJECT_NAME")
+                val mm = o.optDouble("MEAN_MOTION", 15.0)
+                val inc = o.optDouble("INCLINATION", 53.0)
+                sb.appendLine("• $name | נטייה ${String.format("%.1f", inc)}° | ${String.format("%.2f", mm)} הקפות/יום")
+            }
+        }
+    } catch (_: Throwable) {}
+
+    if (sb.lines().size <= 2) sb.appendLine("לא הצלחתי להתחבר ל-CelesTrak כרגע.")
+    return sb.toString().trim()
+}
+
+
+private fun fetchLanAndGlobalThreats(context: Context, lat: Double, lon: Double): String {
+    val sb = StringBuilder()
+    sb.appendLine("=== סריקת עומק: רשת LAN + סייסמוגרף + אקלים טקטי ===")
+    // 1. Local Subnet Probe (detect active hosts & open camera/web ports)
+    try {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+        @Suppress("DEPRECATION")
+        val ipInt = wm.connectionInfo?.ipAddress ?: 0
+        if (ipInt != 0) {
+            val prefix = "${ipInt and 0xff}.${(ipInt shr 8) and 0xff}.${(ipInt shr 16) and 0xff}"
+            sb.appendLine("\n[מכשירים פעילים ברשת $prefix.x]")
+            val foundHosts = mutableListOf<String>()
+            val portsToCheck = listOf(80 to "HTTP", 443 to "HTTPS", 554 to "RTSP-Cam", 5555 to "ADB", 22 to "SSH")
+            for (host in 1..40) {
+                val ip = "$prefix.$host"
+                val openPorts = mutableListOf<String>()
+                for ((port, label) in portsToCheck) {
+                    try {
+                        java.net.Socket().use { sock ->
+                            sock.connect(java.net.InetSocketAddress(ip, port), 55)
+                            openPorts.add("$port($label)")
+                        }
+                    } catch (_: Throwable) {}
+                }
+                if (openPorts.isNotEmpty()) {
+                    foundHosts.add("• $ip -> ${openPorts.joinToString(", ")}")
+                }
+            }
+            if (foundHosts.isEmpty()) sb.appendLine("• לא זוהו פורטים פתוחים בטווח .1-.40")
+            else foundHosts.forEach { sb.appendLine(it) }
+        }
+    } catch (_: Throwable) {}
+
+    // 2. USGS Live Earthquakes
+    try {
+        val eqReq = okhttp3.Request.Builder()
+            .url("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson")
+            .header("User-Agent", "JarvisAndroidHUD/61")
+            .build()
+        val eqRaw = godEyeHttp.newCall(eqReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        if (eqRaw.startsWith("{")) {
+            val feats = org.json.JSONObject(eqRaw).optJSONArray("features")
+            if (feats != null && feats.length() > 0) {
+                sb.appendLine("\n[רעידות אדמה עולמיות (M2.5+ ב-24 שעות)]")
+                for (i in 0 until minOf(5, feats.length())) {
+                    val props = feats.getJSONObject(i).optJSONObject("properties") ?: continue
+                    val mag = props.optDouble("mag", 0.0)
+                    val place = props.optString("place", "")
+                    sb.appendLine("• M${String.format("%.1f", mag)} — $place")
+                }
+            }
+        }
+    } catch (_: Throwable) {}
+
+    // 3. Open-Meteo Tactical Weather & Wind
+    try {
+        val wUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,wind_speed_10m,wind_direction_10m,surface_pressure"
+        val wReq = okhttp3.Request.Builder().url(wUrl).build()
+        val wRaw = godEyeHttp.newCall(wReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        if (wRaw.startsWith("{")) {
+            val cur = org.json.JSONObject(wRaw).optJSONObject("current")
+            if (cur != null) {
+                sb.appendLine("\n[אקלים טקטי במיקום]")
+                sb.appendLine("• טמפ׳: ${cur.optDouble("temperature_2m")}°C | רוח: ${cur.optDouble("wind_speed_10m")} קמ״ש (${cur.optInt("wind_direction_10m")}°) | לחץ: ${cur.optDouble("surface_pressure")} hPa")
+            }
+        }
+    } catch (_: Throwable) {}
+
+    return sb.toString().trim()
 }

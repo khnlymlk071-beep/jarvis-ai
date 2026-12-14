@@ -420,7 +420,7 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
             },
             actions = {
                 Text(
-                    "v52",
+                    "v84",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(end = 12.dp)
@@ -444,11 +444,6 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
                 selected = chatMode == 1,
                 onClick = { viewModel.setChatMode(1) },
                 label = { Text("חשיבה / משימה") }
-            )
-            FilterChip(
-                selected = chatMode == 2 || handsFree,
-                onClick = { viewModel.setChatMode(if (chatMode == 2) 0 else 2) },
-                label = { Text("מעבדה (רציף)") }
             )
             FilterChip(
                 selected = false,

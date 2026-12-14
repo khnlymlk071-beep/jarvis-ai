@@ -12,6 +12,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import org.json.JSONArray
@@ -19,9 +20,375 @@ import org.json.JSONObject
 
 class AssistantAccessibilityService : AccessibilityService() {
 
+    private val cornerViews = mutableListOf<android.view.View>()
+    private var lastCornerTriggerMs = 0L
+    private val serviceBgScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private var bgShazamJob: kotlinx.coroutines.Job? = null
+    private var bgVoiceMgr: com.aiassistant.device.voice.VoiceManager? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        setupCornerMusicGestures()
+    }
+
+    private fun triggerBackgroundShazamToggle() {
+        val activeJob = bgShazamJob
+        if (activeJob != null && activeJob.isActive) {
+            activeJob.cancel()
+            bgShazamJob = null
+            JarvisBackgroundService.isForegroundMicBusy = false
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(this, "🛑 שזם כובה", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        bgShazamJob = serviceBgScope.launch {
+            try {
+                val prefs = com.aiassistant.device.data.PreferencesManager(this@AssistantAccessibilityService)
+                val key = prefs.getPrimaryApiKey()
+                if (key.isBlank()) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        android.widget.Toast.makeText(this@AssistantAccessibilityService, "חסר מפתח Gemini API בהגדרות", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    return@launch
+                }
+                val apiClient = com.aiassistant.device.agent.GeminiApiClient()
+                val searchTool = JSONArray().put(JSONObject().put("google_search", JSONObject()))
+                val botPlaying = com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow
+
+                var knownTitle = ""
+                if (botPlaying) {
+                    val t = com.aiassistant.device.tools.InternalMusicPlayer.currentTrackTitle
+                    val a = com.aiassistant.device.tools.InternalMusicPlayer.currentTrackArtist
+                    knownTitle = listOf(t, a).filter { it.isNotBlank() && it != "אין שיר מתנגן" }.joinToString(" - ")
+                }
+
+                if (knownTitle.isBlank()) {
+                    try {
+                        val msm = getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
+                        val comp = android.content.ComponentName(this@AssistantAccessibilityService, AssistantNotificationListenerService::class.java)
+                        val ctrl = msm?.getActiveSessions(comp).orEmpty().firstOrNull {
+                            it.packageName != packageName &&
+                                it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING
+                        }
+                        val meta = ctrl?.metadata
+                        val mt = meta?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).orEmpty().trim()
+                        val ma = meta?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).orEmpty().trim()
+                        if (mt.isNotBlank()) {
+                            knownTitle = listOf(mt, ma).filter { it.isNotBlank() }.joinToString(" - ")
+                        }
+                    } catch (_: Throwable) {}
+                }
+
+                var song = ""
+                var ytUrl = ""
+
+                if (knownTitle.isNotBlank()) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        android.widget.Toast.makeText(this@AssistantAccessibilityService, "🎵 מאתר ביוטיוב: $knownTitle", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    val prompt = "השיר שמתנגן כרגע הוא: '$knownTitle'. מצא בגוגל את השם הרשמי של השיר והזמר ואת הקישור המדויק ביוטיוב (YouTube). החזר רק 2 שורות:\nSONG: שם השיר - שם הזמר\nYT_URL: https://www.youtube.com/watch?v=..."
+                    val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt))))
+                    val raw = apiClient.generateContent(key, prefs.modelName.ifBlank { "gemini-2.5-flash" }, "אתה מזהה שירים ומאתר קישורי יוטיוב.", contents, searchTool, true).getOrNull()?.text.orEmpty()
+                    song = Regex("SONG:\\s*(.+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { knownTitle }
+                    ytUrl = Regex("YT_URL:\\s*(https?://\\S+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
+                } else {
+                    if (androidx.core.content.ContextCompat.checkSelfPermission(this@AssistantAccessibilityService, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            android.widget.Toast.makeText(this@AssistantAccessibilityService, "חסרה הרשאת מיקרופון לשזם", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        return@launch
+                    }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        android.widget.Toast.makeText(this@AssistantAccessibilityService, "🎵 שזם מאזין ברקע...", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    JarvisBackgroundService.isForegroundMicBusy = true
+                    com.aiassistant.device.voice.VoiceProfileManager.forceReleaseSharedRecorder()
+                    val wavB64 = try {
+                        val sr = 16000
+                        val durMs = 6000
+                        val minBuf = android.media.AudioRecord.getMinBufferSize(sr, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(4096)
+                        val rec = android.media.AudioRecord(android.media.MediaRecorder.AudioSource.MIC, sr, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, minBuf)
+                        if (rec.state != android.media.AudioRecord.STATE_INITIALIZED) {
+                            try { rec.release() } catch (_: Throwable) {}
+                            null
+                        } else {
+                            val total = (sr * durMs) / 1000
+                            val pcm = ShortArray(total)
+                            var off = 0
+                            rec.startRecording()
+                            while (off < total && kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true) {
+                                val r = rec.read(pcm, off, minOf(1024, total - off))
+                                if (r > 0) off += r else break
+                            }
+                            try { rec.stop() } catch (_: Throwable) {}
+                            try { rec.release() } catch (_: Throwable) {}
+                            val bytes = com.aiassistant.device.voice.VoiceProfileManager(this@AssistantAccessibilityService, prefs).pcmToWavBytes(pcm, sr)
+                            Base64.encodeToString(bytes, Base64.NO_WRAP)
+                        }
+                    } catch (_: Throwable) { null } finally {
+                        JarvisBackgroundService.isForegroundMicBusy = false
+                    }
+                    if (wavB64 == null) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            android.widget.Toast.makeText(this@AssistantAccessibilityService, "לא נקלט שמע לזיהוי", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        return@launch
+                    }
+                    val parts = JSONArray()
+                        .put(JSONObject().put("text", "האזן לקטע האודיו הזה בסגנון Shazam. זהה את שם השיר והזמר וחפש בגוגל קישור יוטיוב מדויק. החזר:\nSONG: שם השיר - שם הזמר\nYT_URL: https://www.youtube.com/watch?v=..."))
+                        .put(JSONObject().put("inlineData", JSONObject().put("mimeType", "audio/wav").put("data", wavB64)))
+                    val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
+                    val raw = apiClient.generateContent(key, prefs.modelName.ifBlank { "gemini-2.5-flash" }, "אתה תחליף Shazam מתקדם המזהה שירים ומאתר יוטיוב.", contents, searchTool, true).getOrNull()?.text.orEmpty()
+                    song = Regex("SONG:\\s*(.+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
+                    ytUrl = Regex("YT_URL:\\s*(https?://\\S+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
+                }
+
+                if (song.isBlank()) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        android.widget.Toast.makeText(this@AssistantAccessibilityService, "שזם לא הצליח לזהות את השיר", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    return@launch
+                }
+
+                val finalYtUrl = ytUrl.ifBlank {
+                    "https://www.youtube.com/results?search_query=" + java.net.URLEncoder.encode(song, "UTF-8")
+                }
+                val ytIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(finalYtUrl)).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val ytPi = android.app.PendingIntent.getActivity(
+                    this@AssistantAccessibilityService,
+                    8812,
+                    ytIntent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                )
+                val nm = getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                val chId = "jarvis_shazam_bg"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    nm.createNotificationChannel(android.app.NotificationChannel(chId, "שזם ברקע", android.app.NotificationManager.IMPORTANCE_HIGH))
+                }
+                val notif = androidx.core.app.NotificationCompat.Builder(this@AssistantAccessibilityService, chId)
+                    .setSmallIcon(android.R.drawable.ic_media_play)
+                    .setContentTitle("🎵 זוהה: $song")
+                    .setContentText("לפתוח ביוטיוב?")
+                    .setContentIntent(ytPi)
+                    .addAction(0, "פתח ביוטיוב", ytPi)
+                    .setAutoCancel(true)
+                    .build()
+                nm.notify(8812, notif)
+
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    android.widget.Toast.makeText(this@AssistantAccessibilityService, "🎵 $song — לפתוח ביוטיוב?", android.widget.Toast.LENGTH_LONG).show()
+                }
+                if (!botPlaying) {
+                    if (bgVoiceMgr == null) bgVoiceMgr = com.aiassistant.device.voice.VoiceManager(this@AssistantAccessibilityService)
+                    bgVoiceMgr?.speak("זיהיתי את השיר $song. רוצה שאפתח אותו ביוטיוב?", instantLocal = true)
+                }
+            } catch (_: Throwable) {
+                JarvisBackgroundService.isForegroundMicBusy = false
+            }
+        }
+    }
+
+    private var bgScreenJob: kotlinx.coroutines.Job? = null
+    private var bgBannerView: android.view.View? = null
+
+    private fun showOutsideExplainBanner(text: String) {
+        try {
+            val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+            bgBannerView?.let { try { wm.removeViewImmediate(it) } catch (_: Throwable) {} }
+            val density = resources.displayMetrics.density
+            val pad = (14 * density).toInt()
+            val tv = android.widget.TextView(this).apply {
+                this.text = text
+                setTextColor(android.graphics.Color.WHITE)
+                textSize = 14f
+                setPadding(pad, pad, pad, pad)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xEB101828.toInt())
+                    cornerRadius = 16 * density
+                    setStroke((1 * density).toInt(), 0xFF38BDF8.toInt())
+                }
+                setOnClickListener {
+                    try { wm.removeViewImmediate(this) } catch (_: Throwable) {}
+                    if (bgBannerView === this) bgBannerView = null
+                }
+            }
+            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                android.view.WindowManager.LayoutParams.TYPE_SYSTEM_ALERT
+            }
+            val lp = android.view.WindowManager.LayoutParams(
+                android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                android.graphics.PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+                y = (42 * density).toInt()
+            }
+            wm.addView(tv, lp)
+            bgBannerView = tv
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try { wm.removeViewImmediate(tv) } catch (_: Throwable) {}
+                if (bgBannerView === tv) bgBannerView = null
+            }, 11000L)
+        } catch (_: Throwable) {
+            android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun triggerBackgroundScreenExplain() {
+        bgScreenJob?.cancel()
+        android.widget.Toast.makeText(this, "👁️ בודק מה על המסך...", android.widget.Toast.LENGTH_SHORT).show()
+        bgScreenJob = serviceBgScope.launch {
+            try {
+                val b64 = try { captureScreenVisualBase64() } catch (_: Throwable) { null }
+                val txt = try { readScreen().toString() } catch (_: Throwable) { "" }
+                val prefs = com.aiassistant.device.data.PreferencesManager(this@AssistantAccessibilityService)
+                val key = prefs.getPrimaryApiKey()
+                if (key.isBlank()) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        showOutsideExplainBanner("נדרש מפתח Gemini API בהגדרות")
+                    }
+                    return@launch
+                }
+                val parts = JSONArray()
+                if (!b64.isNullOrBlank()) {
+                    parts.put(JSONObject().put("text", "הסבר בקצרה ובעברית טבעית (2-3 משפטים, בלי כוכביות או סימני עיצוב) מה המשתמש רואה כרגע על המסך, ומה המידע או הפעולה המרכזית שם."))
+                    parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64)))
+                } else {
+                    parts.put(JSONObject().put("text", "הסבר בקצרה ובעברית טבעית (2-3 משפטים) מה מופיע כרגע על המסך לפי הטקסט הבא:
+${txt.take(2500)}"))
+                }
+                val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
+                val res = com.aiassistant.device.llm.GeminiApiClient().generateContent(
+                    apiKey = key,
+                    model = prefs.modelName.ifBlank { "gemini-2.5-flash" },
+                    systemInstruction = "אתה ג'ארוויס. הסבר בקצרה, בצורה ישירה וברורה בעברית מה מופיע על המסך.",
+                    contents = contents,
+                    tools = JSONArray(),
+                    disableThinking = true
+                )
+                val ans = res.getOrNull()?.text?.trim().orEmpty().ifBlank { "לא הצלחתי לנתח את המסך כרגע." }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    showOutsideExplainBanner("👁️ $ans")
+                }
+                if (bgVoiceMgr == null) bgVoiceMgr = com.aiassistant.device.voice.VoiceManager(this@AssistantAccessibilityService)
+                bgVoiceMgr?.speak(ans.take(260), instantLocal = true)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
+    private fun setupCornerMusicGestures() {
+        try {
+            val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+            cornerViews.forEach { try { wm.removeViewImmediate(it) } catch (_: Throwable) {} }
+            cornerViews.clear()
+            val density = resources.displayMetrics.density
+            val sizeW = (64 * density).toInt().coerceAtLeast(110)
+            val sizeH = (84 * density).toInt().coerceAtLeast(140)
+            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                android.view.WindowManager.LayoutParams.TYPE_SYSTEM_ALERT
+            }
+            listOf(
+                "tl" to (android.view.Gravity.TOP or android.view.Gravity.LEFT),
+                "tr" to (android.view.Gravity.TOP or android.view.Gravity.RIGHT),
+                "bl" to (android.view.Gravity.BOTTOM or android.view.Gravity.LEFT),
+                "br" to (android.view.Gravity.BOTTOM or android.view.Gravity.RIGHT)
+            ).forEach { (cornerId, grav) ->
+                val v = android.view.View(this).apply {
+                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    var downX = 0f
+                    var downY = 0f
+                    var fired = false
+                    setOnTouchListener { _, ev ->
+                        when (ev.actionMasked) {
+                            android.view.MotionEvent.ACTION_DOWN -> {
+                                downX = ev.rawX
+                                downY = ev.rawY
+                                fired = false
+                                return@setOnTouchListener true
+                            }
+                            android.view.MotionEvent.ACTION_MOVE, android.view.MotionEvent.ACTION_UP -> {
+                                if (!fired) {
+                                    val dx = ev.rawX - downX
+                                    val dy = ev.rawY - downY
+                                    val gestureOk = when (cornerId) {
+                                        "tl" -> (dy > 55f && dx > 30f)
+                                        "tr" -> (dy > 55f && dx < -30f)
+                                        "bl" -> (dy < -40f)
+                                        "br" -> (dy < -40f)
+                                        else -> false
+                                    }
+                                    val now = System.currentTimeMillis()
+                                    if (gestureOk && now - lastCornerTriggerMs > 1000L) {
+                                        fired = true
+                                        lastCornerTriggerMs = now
+                                        when (cornerId) {
+                                            "tl" -> triggerBackgroundShazamToggle()
+                                            "tr" -> {
+                                                val msg = if (!com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow) {
+                                                    com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(this@AssistantAccessibilityService)
+                                                    "🎵 המוזיקה הודלקה"
+                                                } else {
+                                                    com.aiassistant.device.tools.InternalMusicPlayer.stop(this@AssistantAccessibilityService)
+                                                    "⏹️ המוזיקה הופסקה"
+                                                }
+                                                android.widget.Toast.makeText(this@AssistantAccessibilityService, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                            "bl" -> {
+                                                val intent = android.content.Intent(this@AssistantAccessibilityService, com.aiassistant.device.MainActivity::class.java).apply {
+                                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                                    putExtra("open_tab", 1)
+                                                    putExtra("jarvis_action", "ar_radar")
+                                                }
+                                                startActivity(intent)
+                                            }
+                                            "br" -> triggerBackgroundScreenExplain()
+                                        }
+                                    }
+                                }
+                                return@setOnTouchListener true
+                            }
+                        }
+                        false
+                    }
+                }
+                val lp = android.view.WindowManager.LayoutParams(
+                    sizeW,
+                    sizeH,
+                    overlayType,
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    android.graphics.PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = grav
+                    x = 0
+                    y = 0
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && (cornerId == "bl" || cornerId == "br")) {
+                    v.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                        if (view.width > 0 && view.height > 0) {
+                            view.systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, view.width, view.height))
+                        }
+                    }
+                }
+                wm.addView(v, lp)
+                cornerViews.add(v)
+            }
+        } catch (_: Throwable) {}
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -139,6 +506,11 @@ class AssistantAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        try {
+            val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+            cornerViews.forEach { try { wm.removeViewImmediate(it) } catch (_: Throwable) {} }
+            cornerViews.clear()
+        } catch (_: Throwable) {}
         if (instance === this) instance = null
     }
 
@@ -825,6 +1197,8 @@ class AssistantAccessibilityService : AccessibilityService() {
             private set
         @Volatile
         var lastUserActivityMs: Long = System.currentTimeMillis()
+        @Volatile var pendingCornerScreenB64: String? = null
+        @Volatile var pendingCornerScreenText: String? = null
         @Volatile
         private var lastAdCheckMs: Long = 0L
         val nodeCoordsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Float, Float>>()

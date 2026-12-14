@@ -46,6 +46,9 @@ class JarvisOverlayService : Service() {
             setColor(Color.parseColor("#D9081424"))
             setStroke((1.2f * d).toInt().coerceAtLeast(1), Color.parseColor(strokeHex))
         }
+        fun makeTransparentBg(): GradientDrawable = GradientDrawable().apply {
+            setColor(Color.TRANSPARENT)
+        }
 
         rootContainer = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
@@ -63,7 +66,7 @@ class JarvisOverlayService : Service() {
             textSize = 11f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
-            background = makePillBg("#FF00E5FF")
+            background = makeTransparentBg()
             setPadding((9 * d).toInt(), (2 * d).toInt(), (9 * d).toInt(), (2 * d).toInt())
         }
 
@@ -77,13 +80,29 @@ class JarvisOverlayService : Service() {
             textSize = 11f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
-            background = makePillBg("#FF00E676")
+            background = makeTransparentBg()
+            setPadding((9 * d).toInt(), (2 * d).toInt(), (9 * d).toInt(), (2 * d).toInt())
+        }
+
+        val spacer2 = View(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams((5 * d).toInt(), 1)
+        }
+
+        val shazamBtn = TextView(this).apply {
+            text = "שזם"
+            setTextColor(Color.parseColor("#FF40C4FF"))
+            textSize = 11f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = makeTransparentBg()
             setPadding((9 * d).toInt(), (2 * d).toInt(), (9 * d).toInt(), (2 * d).toInt())
         }
 
         pillsRow.addView(botBtn)
         pillsRow.addView(spacer)
         pillsRow.addView(musicBtn)
+        pillsRow.addView(spacer2)
+        pillsRow.addView(shazamBtn)
 
         inputBar = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL
@@ -171,7 +190,7 @@ class JarvisOverlayService : Service() {
             inputField.setText("")
             setInputVisible(false)
             val activeVm = com.aiassistant.device.ui.AssistantViewModel.activeInstance?.get()
-            if (activeVm != null && !activeVm.isRunning.value) {
+            if (activeVm != null && !activeVm.isRunning.value && MainActivity.isAppInForeground) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post { activeVm.sendMessage(cmd) }
             } else {
                 CoroutineScope(Dispatchers.IO).launch {
@@ -183,7 +202,7 @@ class JarvisOverlayService : Service() {
                             val api = com.aiassistant.device.agent.GeminiApiClient()
                             val reg = com.aiassistant.device.agent.ToolRegistry(applicationContext, prefs, api, mem)
                             val eng = com.aiassistant.device.agent.GeminiAgentEngine(api, reg, mem, prefs)
-                            val res = eng.runTurn(cmd, key, prefs.modelName.ifBlank { "gemini-2.5-flash" }, prefs.systemPrompt, 12, false, { _, _, _, _ -> }, { true })
+                            val res = eng.runTurn(cmd, key, prefs.modelName.ifBlank { "gemini-2.5-flash" }, prefs.systemPrompt, false, 12, { _, _, _, _ -> }, { true })
                             res.onSuccess { reply ->
                                 if (reply.isNotBlank()) VoiceManager(applicationContext).speak(reply.trim(), instantLocal = true)
                             }
@@ -227,6 +246,14 @@ class JarvisOverlayService : Service() {
         attachDrag(musicBtn) {
             com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(applicationContext)
         }
+        attachDrag(shazamBtn) {
+            val shazamIntent = Intent(applicationContext, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("open_tab", 8)
+                putExtra("shazam_auto_start", true)
+            }
+            startActivity(shazamIntent)
+        }
 
         windowManager.addView(rootContainer, overlayParams)
     }
@@ -238,6 +265,16 @@ class JarvisOverlayService : Service() {
         }
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra("open_input", false) == true && ::inputBar.isInitialized) {
+            inputBar.visibility = View.VISIBLE
+            overlayParams.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            try { windowManager.updateViewLayout(rootContainer, overlayParams) } catch (_: Throwable) {}
+            inputField.requestFocus()
+        }
+        return START_STICKY
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 }
 
@@ -247,6 +284,25 @@ class QuickCommandReceiver : BroadcastReceiver() {
             val appCtx = context.applicationContext
             val msg = com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(appCtx)
             showPersistentQuickNotification(appCtx, msg.take(90))
+            return
+        }
+        if (intent?.action == ACTION_QUICK_BOT_OPEN) {
+            val appCtx = context.applicationContext
+            val botIntent = Intent(appCtx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("open_tab", 0)
+            }
+            appCtx.startActivity(botIntent)
+            return
+        }
+        if (intent?.action == ACTION_QUICK_SHAZAM) {
+            val appCtx = context.applicationContext
+            val shazamIntent = Intent(appCtx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("open_tab", 8)
+                putExtra("shazam_auto_start", true)
+            }
+            appCtx.startActivity(shazamIntent)
             return
         }
         val results = intent?.let { androidx.core.app.RemoteInput.getResultsFromIntent(it) }
@@ -285,7 +341,7 @@ class QuickCommandReceiver : BroadcastReceiver() {
                     vm.release()
                     return@launch
                 }
-                val openMatch = Regex("^(?:פתח|תפתח|הפעל)\s+(.+)$").find(cmd)
+                val openMatch = Regex("^(?:פתח|תפתח|הפעל)\\s+(.+)$").find(cmd)
                 if (openMatch != null) {
                     val appTarget = openMatch.groupValues[1].trim()
                     val launcher = com.aiassistant.device.tools.AppLauncherTool(appCtx)
@@ -339,6 +395,8 @@ class QuickCommandReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_QUICK_CMD = "com.aiassistant.device.ACTION_QUICK_COMMAND"
         const val ACTION_QUICK_MUSIC = "com.aiassistant.device.ACTION_QUICK_MUSIC"
+        const val ACTION_QUICK_SHAZAM = "com.aiassistant.device.ACTION_QUICK_SHAZAM"
+        const val ACTION_QUICK_BOT_OPEN = "com.aiassistant.device.ACTION_QUICK_BOT_OPEN"
         const val CHANNEL_ID = JarvisBackgroundService.CHANNEL_ID
         const val NOTIF_ID = JarvisBackgroundService.NOTIF_ID
         const val KEY_QUICK_CMD = "jarvis_quick_cmd"
@@ -380,7 +438,56 @@ class QuickCommandReceiver : BroadcastReceiver() {
             ).build()
         }
 
-        fun showPersistentQuickNotification(context: Context, statusText: String = "מאזין ברקע — לחץ 'כתוב לג'רוויס' להקלדה מכל מסך") {
+        fun buildQuickShazamAction(context: Context): androidx.core.app.NotificationCompat.Action {
+            val shazamIntent = Intent(context, QuickCommandReceiver::class.java).apply {
+                action = ACTION_QUICK_SHAZAM
+                setPackage(context.packageName)
+            }
+            val shazamPi = android.app.PendingIntent.getBroadcast(
+                context, 4208, shazamIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            return androidx.core.app.NotificationCompat.Action.Builder(
+                android.R.drawable.ic_btn_speak_now,
+                "שזם",
+                shazamPi
+            ).build()
+        }
+
+        fun buildQuickRemoteViews(context: Context): android.widget.RemoteViews {
+            val rv = android.widget.RemoteViews(context.packageName, com.aiassistant.device.R.layout.notif_quick_bar)
+            val botPi = android.app.PendingIntent.getActivity(
+                context, 4209,
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    putExtra("open_tab", 0)
+                },
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val musicPi = android.app.PendingIntent.getBroadcast(
+                context, 4207,
+                Intent(context, QuickCommandReceiver::class.java).apply {
+                    action = ACTION_QUICK_MUSIC
+                    setPackage(context.packageName)
+                },
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val shazamPi = android.app.PendingIntent.getActivity(
+                context, 4208,
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    putExtra("open_tab", 8)
+                    putExtra("shazam_auto_start", true)
+                },
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            rv.setOnClickPendingIntent(com.aiassistant.device.R.id.btn_quick_bot, botPi)
+            rv.setOnClickPendingIntent(com.aiassistant.device.R.id.btn_quick_music, musicPi)
+            rv.setOnClickPendingIntent(com.aiassistant.device.R.id.btn_quick_shazam, shazamPi)
+            return rv
+        }
+
+        fun showPersistentQuickNotification(context: Context, statusText: String = "") {
             try {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
                 nm.cancel(4205)
@@ -397,17 +504,15 @@ class QuickCommandReceiver : BroadcastReceiver() {
                     context, 4206, openIntent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                 )
-                val notif = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setContentTitle("J.A.R.V.I.S.")
-                    .setContentText(statusText)
+                val builder = androidx.core.app.NotificationCompat.Builder(context, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setContentTitle("J.A.R.V.I.S.")
+                    .setContentText(statusText.ifBlank { "פעיל ברקע" })
                     .setContentIntent(openPi)
-                    .addAction(buildQuickReplyAction(context))
-                    .addAction(buildQuickMusicAction(context))
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
-                    .build()
-                nm.notify(NOTIF_ID, notif)
+                    .setSilent(true)
+                // Idle notification suppressed per user preference
             } catch (_: Throwable) {}
         }
     }
@@ -471,7 +576,7 @@ class DailyCouncilReceiver : BroadcastReceiver() {
                 .setStyle(android.app.Notification.BigTextStyle().bigText(summary))
                 .setAutoCancel(true)
                 .build()
-            nm.notify(2201, notif)
+            // Unsolicited daily council notification suppressed
         } catch (_: Throwable) {}
     }
 

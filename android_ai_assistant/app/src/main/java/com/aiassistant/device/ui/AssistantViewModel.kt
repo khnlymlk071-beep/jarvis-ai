@@ -604,14 +604,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             if (prefs.autoSpeakResponses) voiceManager.speak(rep, instantLocal = true)
             return
         }
-        if (trimmed == "שזם" || trimmed.contains("זהה שיר") || trimmed.contains("איזה שיר") || trimmed.contains("מה זה השיר") || trimmed.contains("מה השיר הזה") || trimmed.contains("פתח שזם")) {
-            shazamAutoStart.value = true
-            requestedTab.value = 8
-            val szReply = "שזם מופעל — מאזין לשיר, אדוני."
-            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = szReply)
-            if (prefs.autoSpeakResponses) voiceManager.speak(szReply, instantLocal = true)
-            return
-        }
         val godsEyeMatch = Regex("^(?:פתח |הפעל |תפעיל )?עין אלוהים(?: על |: | )?(.*)$").find(trimmed)
         if (godsEyeMatch != null) {
             val geTarget = godsEyeMatch.groupValues[1].trim()
@@ -819,7 +811,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (_: Throwable) {}
             return "פרוטוקול לילה הופעל, אדוני. המדיה הושתקה וישיבת הסוכנים מוכנה ל-22:00."
         }
-        val inAppNavMatch = Regex("^(?:נווט|סע|ניווט|קח אותי|איך מגיעים|מיקום בוויז|וויז|פתח וויז|תפעיל וויז)(?:\s+(?:ל|אל|עד|ב))?\s*(.*)$").find(input.trim())
+        val inAppNavMatch = Regex("^(?:נווט|סע|ניווט|קח אותי|איך מגיעים|מיקום בוויז|וויז|פתח וויז|תפעיל וויז)(?:\\s+(?:ל|אל|עד|ב))?\\s*(.*)$").find(input.trim())
         if (inAppNavMatch != null && !q.contains("חיצוני")) {
             val navDest = inAppNavMatch.groupValues[1].trim()
             if (navDest.isNotBlank()) navDestRequest.value = navDest
@@ -2331,6 +2323,38 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     val requestedTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+    val requestedArRadar = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val requestedMapSubTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+
+    fun analyzePendingCornerScreen() {
+        val b64 = com.aiassistant.device.service.AssistantAccessibilityService.pendingCornerScreenB64
+        val txt = com.aiassistant.device.service.AssistantAccessibilityService.pendingCornerScreenText.orEmpty()
+        com.aiassistant.device.service.AssistantAccessibilityService.pendingCornerScreenB64 = null
+        com.aiassistant.device.service.AssistantAccessibilityService.pendingCornerScreenText = null
+        if (b64.isNullOrBlank()) {
+            val prompt = if (txt.isNotBlank()) {
+                "נתח וסכם בקצרה מה מופיע כרגע על המסך שלי לפי המידע הבא:
+${txt.take(2500)}"
+            } else {
+                "תסתכל רגע על המסך שלי (capture_screen_visual / read_screen) ונתח או סכם בקצרה."
+            }
+            sendMessage(prompt)
+            return
+        }
+        _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = "מה אני רואה כרגע על המסך?")
+        _isRunning.value = true
+        _liveStatus.value = "👁️ מנתח את המסך שצולם..."
+        viewModelScope.launch {
+            val analysis = analyzeImageWithGodsEye(b64)
+            _liveStatus.value = null
+            _isRunning.value = false
+            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = analysis)
+            if (!analysis.startsWith("שגיאה") && !analysis.startsWith("נדרש")) {
+                voiceManager.speak(analysis.take(240), instantLocal = true)
+            }
+        }
+    }
+    val requestedMapQuery = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val godsEyeTarget = MutableStateFlow("")
     val navDestRequest = MutableStateFlow("")
     val shazamAutoStart = MutableStateFlow(false)
@@ -2339,25 +2363,50 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val key = prefs.getPrimaryApiKey()
         if (key.isBlank()) return Triple("נדרש מפתח Gemini API בהגדרות כדי לזהות שירים.", "", "")
         val parts = org.json.JSONArray()
-            .put(org.json.JSONObject().put("text", "האזן לקטע האודיו הזה בסגנון Shazam (זיהוי שירים). זהה במדויק את שם השיר, הזמר/אמן, וחפש בגוגל את הקישור הרשמי שלו ביוטיוב (YouTube). החזר בעברית תשובה קצרה וברורה, ובסוף הוסף שתי שורות בדיוק בפורמט:
-SONG: שם השיר - שם הזמר
-YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיוב מדויק)"))
+            .put(org.json.JSONObject().put("text", "האזן לקטע האודיו הזה בסגנון Shazam (זיהוי שירים). זהה במדויק את שם השיר, הזמר/אמן, וחפש בגוגל את הקישור הרשמי שלו ביוטיוב (YouTube). החזר בעברית תשובה קצרה וברורה, ובסוף הוסף שתי שורות בדיוק בפורמט:\nSONG: שם השיר - שם הזמר\nYT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיוב מדויק)"))
             .put(org.json.JSONObject().put("inlineData", org.json.JSONObject().put("mimeType", "audio/wav").put("data", wavBase64)))
         val contents = org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("parts", parts))
         val searchTool = org.json.JSONArray().put(org.json.JSONObject().put("google_search", org.json.JSONObject()))
         val res = apiClient.generateContent(
             apiKey = key,
-            model = "gemini-2.5-flash",
-            systemInstruction = "אתה תחליף Shazam מתקדם המזהה שירים מאודיו ומאתר מיד את השיר ביוטיוב.",
+            model = prefs.modelName.ifBlank { "gemini-2.5-flash" },
+            systemInstruction = "אתה תחליף Shazam מתקדם המזהה שירים מאודיו (מילים, לחן, שפה, קצב) ומאתר מיד את השיר ביוטיוב.",
             contents = contents,
             tools = searchTool,
             disableThinking = true
         )
         val raw = res.getOrNull()?.text?.trim().orEmpty()
         if (raw.isBlank()) return Triple("לא הצלחתי לזהות את השיר. נסה להקליט שוב קרוב יותר לרמקול.", "", "")
-        val sm = Regex("SONG:\s*(.+)").find(raw)
-        val ym = Regex("YT_URL:\s*(https?://\S+)").find(raw)
+        val sm = Regex("SONG:\\s*(.+)").find(raw)
+        val ym = Regex("YT_URL:\\s*(https?://\\S+)").find(raw)
         val song = sm?.groupValues?.get(1)?.trim().orEmpty()
+        val ytUrl = ym?.groupValues?.get(1)?.trim().orEmpty()
+        val clean = raw.replace(Regex("SONG:.*"), "").replace(Regex("YT_URL:.*"), "").trim()
+        return Triple(clean.ifBlank { song }, song, ytUrl)
+    }
+
+    suspend fun lookupSongWithShazam(query: String): Triple<String, String, String> {
+        val key = prefs.getPrimaryApiKey()
+        if (key.isBlank()) return Triple("מתנגן עכשיו: $query", query, "")
+        val prompt = "השיר שמתנגן כרגע הוא: '$query'. מצא בגוגל את השם הרשמי של השיר והזמר ואת הקישור המדויק ביוטיוב (YouTube). החזר בעברית 2 שורות קצרות ובסוף:\nSONG: שם השיר - שם הזמר\nYT_URL: https://www.youtube.com/watch?v=..."
+        val contents = org.json.JSONArray().put(
+            org.json.JSONObject().put("role", "user")
+                .put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))
+        )
+        val searchTool = org.json.JSONArray().put(org.json.JSONObject().put("google_search", org.json.JSONObject()))
+        val res = apiClient.generateContent(
+            apiKey = key,
+            model = prefs.modelName.ifBlank { "gemini-2.5-flash" },
+            systemInstruction = "אתה מנוע זיהוי מוזיקה המאתר פרטי שיר וקישור יוטיוב מדויק.",
+            contents = contents,
+            tools = searchTool,
+            disableThinking = true
+        )
+        val raw = res.getOrNull()?.text?.trim().orEmpty()
+        if (raw.isBlank()) return Triple("מתנגן עכשיו: $query", query, "")
+        val sm = Regex("SONG:\\s*(.+)").find(raw)
+        val ym = Regex("YT_URL:\\s*(https?://\\S+)").find(raw)
+        val song = sm?.groupValues?.get(1)?.trim().orEmpty().ifBlank { query }
         val ytUrl = ym?.groupValues?.get(1)?.trim().orEmpty()
         val clean = raw.replace(Regex("SONG:.*"), "").replace(Regex("YT_URL:.*"), "").trim()
         return Triple(clean.ifBlank { song }, song, ytUrl)
@@ -2386,7 +2435,7 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
         )
         val raw = res.getOrNull()?.text?.trim().orEmpty()
         if (raw.isBlank()) return Triple("לא התקבל מידע מהרשת עבור '$query'.", null, null)
-        val cm = Regex("COORDS:\s*([-+]?\d+\.\d+)\s*,\s*([-+]?\d+\.\d+)").find(raw)
+        val cm = Regex("COORDS:\\s*([-+]?\\d+\\.\\d+)\\s*,\\s*([-+]?\\d+\\.\\d+)").find(raw)
         val rLat = cm?.groupValues?.get(1)?.toDoubleOrNull()
         val rLon = cm?.groupValues?.get(2)?.toDoubleOrNull()
         val clean = raw.replace(Regex("COORDS:.*"), "").trim()
@@ -2411,7 +2460,7 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
             )
         }
         val raw = res.getOrNull()?.text?.trim()?.takeIf { it.isNotBlank() } ?: return "שגיאה בניתוח התמונה."
-        val termMatch = Regex("SEARCH_TERM:\s*(.+)").find(raw)
+        val termMatch = Regex("SEARCH_TERM:\\s*(.+)").find(raw)
         val term = termMatch?.groupValues?.get(1)?.trim().orEmpty()
         val cleanVision = raw.replace(Regex("SEARCH_TERM:.*"), "").trim()
         if (term.isNotBlank() && !term.equals("NONE", ignoreCase = true) && term.length >= 2) {
@@ -2444,7 +2493,7 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
         }
         val raw = res.getOrNull()?.text?.trim().orEmpty()
         return raw.lines().mapNotNull { line ->
-            val m = Regex("CAM:\s*(.+?)\s*\|\s*(https?://\S+)").find(line)
+            val m = Regex("CAM:\\s*(.+?)\\s*\\|\\s*(https?://\\S+)").find(line)
             if (m != null) m.groupValues[1].trim() to m.groupValues[2].trim().trimEnd('.', ',', ')') else null
         }
     }
@@ -2500,7 +2549,7 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
 
     private suspend fun rewriteIndirectHebrewMessage(rawBody: String, targetName: String, isAsk: Boolean): String {
         val trimmed = rawBody.trim()
-        val hasThirdPerson = Regex("(^|\s)(הוא|היא|הם|הן|שלו|שלה|איתו|איתה|אליו|אליה|לו|לה|שית|שיק|שיב|שאני)(?=\s|[?.!,]|$)").containsMatchIn(trimmed) ||
+        val hasThirdPerson = Regex("(^|\\s)(הוא|היא|הם|הן|שלו|שלה|איתו|איתה|אליו|אליה|לו|לה|שית|שיק|שיב|שאני)(?=\\s|[?.!,]|$)").containsMatchIn(trimmed) ||
             trimmed.startsWith("שאני ") || (trimmed.startsWith("ש") && isAsk)
         if (!hasThirdPerson && !isAsk) return trimmed
 
@@ -2538,18 +2587,18 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
         if (s.startsWith("אם הוא ")) s = "אתה " + s.removePrefix("אם הוא ")
         if (s.startsWith("אם היא ")) s = "את " + s.removePrefix("אם היא ")
         s = s
-            .replace(Regex("(^|\s)שהוא(?=\s|[?.!,]|$)"), "$1שאתה")
-            .replace(Regex("(^|\s)שהיא(?=\s|[?.!,]|$)"), "$1שאת")
-            .replace(Regex("(^|\s)הוא(?=\s|[?.!,]|$)"), "$1אתה")
-            .replace(Regex("(^|\s)היא(?=\s|[?.!,]|$)"), "$1את")
-            .replace(Regex("(^|\s)שלו(?=\s|[?.!,]|$)"), "$1שלך")
-            .replace(Regex("(^|\s)שלה(?=\s|[?.!,]|$)"), "$1שלך")
-            .replace(Regex("(^|\s)איתו(?=\s|[?.!,]|$)"), "$1איתך")
-            .replace(Regex("(^|\s)איתה(?=\s|[?.!,]|$)"), "$1איתך")
-            .replace(Regex("(^|\s)אליו(?=\s|[?.!,]|$)"), "$1אליך")
-            .replace(Regex("(^|\s)אליה(?=\s|[?.!,]|$)"), "$1אלייך")
-            .replace(Regex("(^|\s)לו(?=\s|[?.!,]|$)"), "$1לך")
-            .replace(Regex("(^|\s)לה(?=\s|[?.!,]|$)"), "$1לך")
+            .replace(Regex("(^|\\s)שהוא(?=\\s|[?.!,]|$)"), "$1שאתה")
+            .replace(Regex("(^|\\s)שהיא(?=\\s|[?.!,]|$)"), "$1שאת")
+            .replace(Regex("(^|\\s)הוא(?=\\s|[?.!,]|$)"), "$1אתה")
+            .replace(Regex("(^|\\s)היא(?=\\s|[?.!,]|$)"), "$1את")
+            .replace(Regex("(^|\\s)שלו(?=\\s|[?.!,]|$)"), "$1שלך")
+            .replace(Regex("(^|\\s)שלה(?=\\s|[?.!,]|$)"), "$1שלך")
+            .replace(Regex("(^|\\s)איתו(?=\\s|[?.!,]|$)"), "$1איתך")
+            .replace(Regex("(^|\\s)איתה(?=\\s|[?.!,]|$)"), "$1איתך")
+            .replace(Regex("(^|\\s)אליו(?=\\s|[?.!,]|$)"), "$1אליך")
+            .replace(Regex("(^|\\s)אליה(?=\\s|[?.!,]|$)"), "$1אלייך")
+            .replace(Regex("(^|\\s)לו(?=\\s|[?.!,]|$)"), "$1לך")
+            .replace(Regex("(^|\\s)לה(?=\\s|[?.!,]|$)"), "$1לך")
         if (isAsk && !s.endsWith("?")) s = "$s?"
         return s.trim()
     }
@@ -2587,7 +2636,7 @@ YT_URL: https://www.youtube.com/watch?v=... (אם מצאת קישור יוטיו
     }
 
     fun triggerMorningBriefing() {
-        sendMessage("תן לי תדרוך בוקר קצר וממוקד בסגנון ג'ארוויס: מה השעה, מזג האוויר העדכני במיקום שלי, מצב הסוללה, התראות אחרונות ופגישות קרובות.")
+        sendMessage("תן לי תדרוך מצב כללי, קצר וממוקד בסגנון ג'ארוויס לפי השעה הנוכחית: מה השעה, מזג האוויר העדכני במיקום שלי, מצב הסוללה והמערכת, התראות אחרונות, מיילים או הודעות חשובות ופגישות קרובות להמשך היום.")
     }
 
     private val fastHttpClient: okhttp3.OkHttpClient by lazy {

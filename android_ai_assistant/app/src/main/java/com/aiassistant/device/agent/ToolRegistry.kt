@@ -360,6 +360,9 @@ class ToolRegistry(
         put(decl("three_agent_debate", "Run a 3-agent expert debate (Strategist, Risk Critic, Pragmatist) for complex decisions.", mapOf(
             "topic" to prop("string", "The decision, dilemma, or question to debate")
         ), listOf("topic")))
+        put(decl("ultron_swarm", "Execute up to 3 independent sub-queries in parallel (research, prices, travel, weather, news) and return merged results fast.", mapOf(
+            "tasks" to prop("string", "Semicolon-separated list of up to 3 parallel tasks or questions")
+        ), listOf("tasks")))
     }
 
     suspend fun executeTool(name: String, args: JSONObject): ToolExecutionResult {
@@ -514,6 +517,32 @@ class ToolRegistry(
                             .put("pragmatist", c3.await())
                     }
                     ToolExecutionResult(out)
+                }
+                "ultron_swarm" -> {
+                    val rawTasks = args.getString("tasks")
+                    val taskList = rawTasks.split(";", "\n").map { it.trim() }.filter { it.isNotBlank() }.take(3)
+                    val swarmArr = JSONArray()
+                    coroutineScope {
+                        val deferreds = taskList.map { subTask ->
+                            async(Dispatchers.IO) {
+                                val arr = JSONArray().put(
+                                    JSONObject().put("role", "user")
+                                        .put("parts", JSONArray().put(JSONObject().put("text", subTask)))
+                                )
+                                val ans = apiClient.generateContent(
+                                    apiKey = prefs.apiKey,
+                                    model = prefs.modelName,
+                                    systemInstruction = "ענה בעברית בקצרה, בצורה ישירה ומדויקת עם נתונים עדכניים.",
+                                    contents = arr,
+                                    tools = JSONArray().put(JSONObject().put("google_search", JSONObject())),
+                                    disableThinking = true
+                                ).getOrNull()?.text?.trim().orEmpty()
+                                JSONObject().put("task", subTask).put("result", ans)
+                            }
+                        }
+                        deferreds.forEach { swarmArr.put(it.await()) }
+                    }
+                    ToolExecutionResult(JSONObject().put("swarm_count", swarmArr.length()).put("swarm_results", swarmArr))
                 }
                 else -> ToolExecutionResult(JSONObject().put("error", "Unknown tool: $name"))
             }
