@@ -80,12 +80,12 @@ class JarvisBackgroundService : Service() {
 
     private fun extractTravelDestination(cmd: String): Pair<String, Boolean>? {
         val walkOnly = cmd.contains("הליכה") || cmd.contains("ברגל")
-        val rx1 = Regex("(?:כמה זמן|כמה דקות|כמה רחוק|מה המרחק|כמה זמן נסיעה|כמה זמן הליכה|כמה זמן לוקח להגיע)(?:\s+זה)?(?:\s+מפה|\s+מכאן)?\s+(?:ל|אל|עד\s+ל?)?(.+)")
+        val rx1 = Regex("(?:כמה זמן|כמה דקות|כמה רחוק|מה המרחק|כמה זמן נסיעה|כמה זמן הליכה|כמה זמן לוקח להגיע)(?:\\s+זה)?(?:\\s+מפה|\\s+מכאן)?\\s+(?:ל|אל|עד\\s+ל?)?(.+)")
         rx1.find(cmd)?.let { m ->
             val d = m.groupValues[1].trim().removePrefix("ל").trim()
             if (d.length >= 2) return d to walkOnly
         }
-        val rx2 = Regex("(?:מפה|מכאן)\s+(?:ל|אל)(.+?)\s+(?:כמה זמן|כמה דקות|כמה רחוק)")
+        val rx2 = Regex("(?:מפה|מכאן)\\s+(?:ל|אל)(.+?)\\s+(?:כמה זמן|כמה דקות|כמה רחוק)")
         rx2.find(cmd)?.let { m ->
             val d = m.groupValues[1].trim()
             if (d.length >= 2) return d to walkOnly
@@ -94,7 +94,7 @@ class JarvisBackgroundService : Service() {
     }
 
     private fun extractNewSongArtistQuery(cmd: String): Pair<Boolean, String> {
-        val rxArtist = Regex("(?:האם |תבדוק אם |בדוק אם |בדוק לי אם )?(.+?)\s+(?:הוציא|הוציאה|שחרר|שחררה)\s+(?:שיר|אלבום|סינגל|קליפ)(?:\s+חדש)?")
+        val rxArtist = Regex("(?:האם |תבדוק אם |בדוק אם |בדוק לי אם )?(.+?)\\s+(?:הוציא|הוציאה|שחרר|שחררה)\\s+(?:שיר|אלבום|סינגל|קליפ)(?:\\s+חדש)?")
         rxArtist.find(cmd)?.let { m ->
             val artist = m.groupValues[1].trim()
             if (artist.length in 2..40) return true to artist
@@ -273,7 +273,7 @@ class JarvisBackgroundService : Service() {
             .replace(".", " ")
             .replace("?", " ")
             .replace("!", " ")
-            .replace(Regex("\s+"), " ")
+            .replace(Regex("\\s+"), " ")
             .trim()
     }
 
@@ -456,7 +456,7 @@ class JarvisBackgroundService : Service() {
                     if (isAwake && cmdText.isNotBlank() && prefs.apiKey.isNotBlank()) {
                         awakeUntilMs = 0L
                         val bgModel = prefs.modelName.ifBlank { "gemini-2.5-flash-lite" }
-                        val res = engine.runTextTurn(
+                        val res = engine.runTurn(
                             userMessage = cmdText,
                             apiKey = prefs.apiKey,
                             model = bgModel,

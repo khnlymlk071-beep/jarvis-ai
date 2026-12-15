@@ -114,8 +114,8 @@ class JarvisShazamTileService : TileService() {
                     val prompt = "השיר שמתנגן כרגע הוא: '$knownTitle'. מצא בגוגל את השם הרשמי של השיר והזמר ואת הקישור המדויק ביוטיוב (YouTube). החזר רק 2 שורות: SONG: שם השיר - שם הזמר | YT_URL: https://www.youtube.com/watch?v=..."
                     val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt))))
                     val raw = apiClient.generateContent(key, prefs.modelName.ifBlank { "gemini-2.5-flash" }, "אתה מזהה שירים ומאתר קישורי יוטיוב.", contents, searchTool, true).getOrNull()?.text.orEmpty()
-                    song = Regex("SONG:\s*(.+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { knownTitle }
-                    ytUrl = Regex("YT_URL:\s*(https?://\S+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
+                    song = Regex("SONG:\\s*(.+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { knownTitle }
+                    ytUrl = Regex("YT_URL:\\s*(https?://\\S+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
                 } else {
                     if (ContextCompat.checkSelfPermission(this@JarvisShazamTileService, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                         withContext(Dispatchers.Main) {
@@ -166,8 +166,8 @@ class JarvisShazamTileService : TileService() {
                         .put(JSONObject().put("inlineData", JSONObject().put("mimeType", "audio/wav").put("data", wavB64)))
                     val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
                     val raw = apiClient.generateContent(key, prefs.modelName.ifBlank { "gemini-2.5-flash" }, "אתה תחליף Shazam מתקדם המזהה שירים ומאתר יוטיוב.", contents, searchTool, true).getOrNull()?.text.orEmpty()
-                    song = Regex("SONG:\s*(.+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
-                    ytUrl = Regex("YT_URL:\s*(https?://\S+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
+                    song = Regex("SONG:\\s*(.+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
+                    ytUrl = Regex("YT_URL:\\s*(https?://\\S+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
                 }
 
                 if (song.isBlank()) {
