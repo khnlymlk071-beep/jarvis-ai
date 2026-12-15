@@ -99,7 +99,7 @@ class MusicYouTubeBridge(private val context: Context) {
         return if (hits.isNotEmpty()) {
             hits.take(4).joinToString(". ")
         } else if (artistQuery.isNotBlank()) {
-            "לא מצאתי שיר חדש של $artist מהחודש האחרון, אדוני."
+            "לא מצאתי שיר חדש של $artistQuery מהחודש האחרון, אדוני."
         } else {
             "בדקתי את ${targets.size} הזמרים שלך ולא נמצאו שירים חדשים מהחודש האחרון, אדוני."
         }

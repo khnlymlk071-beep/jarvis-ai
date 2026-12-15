@@ -1778,7 +1778,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val nameLow = prefs.assistantName.lowercase()
         if (q in listOf(nameLow, "היי", "הי", "שלום", "הלו", "אהלן", "היי $nameLow", "שלום $nameLow", "הלו $nameLow", "היי ג'ארוויס", "שלום ג'ארוויס", "ג'ארוויס", "hey jarvis", "jarvis", "hi", "hello")) {
-            return voiceManager.randomWakeAck(PreferencesManager(this).assistantName)
+            return voiceManager.randomWakeAck(prefs.assistantName)
         }
         if (q in listOf("מה נשמע", "מה קורה", "מה המצב", "איך אתה", "מה שלומך")) {
             return "הכול תקין ומהיר, אדוני. במה מטפלים?"
@@ -1808,7 +1808,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             return "מנמיך עוצמה, אדוני."
         }
         if (false) {
-            return voiceManager.randomWakeAck(PreferencesManager(this).assistantName)
+            return voiceManager.randomWakeAck(prefs.assistantName)
         }
         return when {
             ((q.contains("להוריד") || q.contains("תוריד") || q.contains("הורד")) && !q.contains("אפליקצי") && !q.contains("עדכון") && !q.contains("apk")) || q.contains("העבר מיוטיוב לגוגל") || q.contains("העתק קישור מיוטיוב") -> {
