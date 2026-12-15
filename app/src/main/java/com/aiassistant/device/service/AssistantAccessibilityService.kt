@@ -268,7 +268,7 @@ class AssistantAccessibilityService : AccessibilityService() {
 ${txt.take(2500)}"))
                 }
                 val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
-                val res = com.aiassistant.device.llm.GeminiApiClient().generateContent(
+                val res = com.aiassistant.device.agent.GeminiApiClient().generateContent(
                     apiKey = key,
                     model = prefs.modelName.ifBlank { "gemini-2.5-flash" },
                     systemInstruction = "אתה ג'ארוויס. הסבר בקצרה, בצורה ישירה וברורה בעברית מה מופיע על המסך.",
