@@ -250,7 +250,7 @@ class AssistantAccessibilityService : AccessibilityService() {
         bgScreenJob = serviceBgScope.launch {
             try {
                 val b64 = try { captureScreenVisualBase64() } catch (_: Throwable) { null }
-                val txt = try { readScreen().toString() } catch (_: Throwable) { "" }
+                val txt = try { dumpScreenTree().toString() } catch (_: Throwable) { "" }
                 val prefs = com.aiassistant.device.data.PreferencesManager(this@AssistantAccessibilityService)
                 val key = prefs.getPrimaryApiKey()
                 if (key.isBlank()) {

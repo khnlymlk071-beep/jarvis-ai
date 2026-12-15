@@ -1422,19 +1422,23 @@ private fun NativeComposeMap(
                 if (isTacticalWaze) {
                     drawCircle(tacGold.copy(alpha = 0.25f), radius = 26f, center = Offset(ux, uy))
                 }
+                val rad = Math.toRadians(userBearing.toDouble())
+                val cosA = kotlin.math.cos(rad).toFloat()
+                val sinA = kotlin.math.sin(rad).toFloat()
+                fun rotPt(px: Float, py: Float): Offset = Offset(ux + px * cosA - py * sinA, uy + px * sinA + py * cosA)
+                val p0 = rotPt(0f, -22f)
+                val p1 = rotPt(16f, 14f)
+                val p2 = rotPt(0f, 6f)
+                val p3 = rotPt(-16f, 14f)
                 val arrow = Path().apply {
-                    moveTo(ux, uy - 22f)
-                    lineTo(ux + 16f, uy + 14f)
-                    lineTo(ux, uy + 6f)
-                    lineTo(ux - 16f, uy + 14f)
+                    moveTo(p0.x, p0.y)
+                    lineTo(p1.x, p1.y)
+                    lineTo(p2.x, p2.y)
+                    lineTo(p3.x, p3.y)
                     close()
                 }
-                androidx.compose.ui.graphics.drawscope.withTransform({
-                    rotate(degrees = userBearing, pivot = Offset(ux, uy))
-                }) {
-                    drawPath(arrow, if (isTacticalWaze) tacGold else Color(0xFF00E5FF))
-                    drawPath(arrow, if (isTacticalWaze) Color(0xFFFFF8E1) else Color.White, style = Stroke(width = 3f))
-                }
+                drawPath(arrow, if (isTacticalWaze) tacGold else Color(0xFF00E5FF))
+                drawPath(arrow, if (isTacticalWaze) Color(0xFFFFF8E1) else Color.White, style = Stroke(width = 3f))
             }
             if (isTacticalWaze) {
                 val bLen = 22f
