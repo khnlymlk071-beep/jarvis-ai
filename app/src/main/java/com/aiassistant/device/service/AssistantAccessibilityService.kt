@@ -264,8 +264,7 @@ class AssistantAccessibilityService : AccessibilityService() {
                     parts.put(JSONObject().put("text", "הסבר בקצרה ובעברית טבעית (2-3 משפטים, בלי כוכביות או סימני עיצוב) מה המשתמש רואה כרגע על המסך, ומה המידע או הפעולה המרכזית שם."))
                     parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64)))
                 } else {
-                    parts.put(JSONObject().put("text", "הסבר בקצרה ובעברית טבעית (2-3 משפטים) מה מופיע כרגע על המסך לפי הטקסט הבא:
-${txt.take(2500)}"))
+                    parts.put(JSONObject().put("text", "הסבר בקצרה ובעברית טבעית (2-3 משפטים) מה מופיע כרגע על המסך לפי הטקסט הבא: ${txt.take(2500)}"))
                 }
                 val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
                 val res = com.aiassistant.device.agent.GeminiApiClient().generateContent(

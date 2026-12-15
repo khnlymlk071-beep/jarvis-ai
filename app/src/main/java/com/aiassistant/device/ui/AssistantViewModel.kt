@@ -2333,8 +2333,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         com.aiassistant.device.service.AssistantAccessibilityService.pendingCornerScreenText = null
         if (b64.isNullOrBlank()) {
             val prompt = if (txt.isNotBlank()) {
-                "נתח וסכם בקצרה מה מופיע כרגע על המסך שלי לפי המידע הבא:
-${txt.take(2500)}"
+                "נתח וסכם בקצרה מה מופיע כרגע על המסך שלי לפי המידע הבא: ${txt.take(2500)}"
             } else {
                 "תסתכל רגע על המסך שלי (capture_screen_visual / read_screen) ונתח או סכם בקצרה."
             }
