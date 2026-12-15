@@ -143,19 +143,20 @@ class AppLauncherTool(private val context: Context) {
             return JSONObject().put("error", "App not found: $appNameOrPackage")
         }
 
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         try {
-            val opts = android.app.ActivityOptions.makeBasic()
-            val w = context.resources.displayMetrics.widthPixels
-            val h = context.resources.displayMetrics.heightPixels
-            opts.setLaunchBounds(android.graphics.Rect((w * 0.05f).toInt(), (h * 0.04f).toInt(), (w * 0.95f).toInt(), (h * 0.54f).toInt()))
-            try {
-                val method = android.app.ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
-                method.invoke(opts, 5)
-            } catch (_: Throwable) {}
-            context.startActivity(launchIntent, opts.toBundle())
+            val acc = com.aiassistant.device.service.AssistantAccessibilityService.instance
+            if (context !is android.app.Activity && acc != null) {
+                acc.startActivity(launchIntent)
+            } else {
+                context.startActivity(launchIntent)
+            }
         } catch (_: Throwable) {
-            context.startActivity(launchIntent)
+            try {
+                com.aiassistant.device.service.AssistantAccessibilityService.instance?.startActivity(launchIntent)
+            } catch (_: Throwable) {
+                context.startActivity(launchIntent)
+            }
         }
         return JSONObject().put("status", "launched").put("target", appNameOrPackage)
     }

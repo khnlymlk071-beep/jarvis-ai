@@ -102,7 +102,7 @@ class VoiceProfileManager(
                 return it
             }
         }
-        val btActive = VoiceManager.isBluetoothHeadsetConnected(context)
+        val btActive = VoiceManager.isBluetoothHeadsetConnected(context) && !com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow
         val primarySource = if (btActive) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
         if (btActive) VoiceManager.ensureMicReady(context)
         var rec = AudioRecord(primarySource, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes)

@@ -182,6 +182,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         com.aiassistant.device.agent.WatchdogAgent(getApplication()).start {
             // Reset stale listening/running lock if stuck
         }
+        try {
+            val appCtx = getApplication<Application>()
+            val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(appCtx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (prefs.runWhenScreenOff && hasMic) {
+                setScreenOffBackgroundService(true)
+            }
+        } catch (_: Throwable) {}
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             com.aiassistant.device.tools.MusicYouTubeBridge(getApplication()).syncAndCheck(forceCheck = false)
         }
@@ -1719,7 +1726,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
-        val cleanOpenQ = cleanMsgInput.removePrefix("היי ").removePrefix("ג'רוויס ").removePrefix("גרוויס ").removePrefix("ג'ארוויס ").trim()
+        val cleanOpenQ = cleanMsgInput
+            .removePrefix("היי בוט ").removePrefix("הי בוט ").removePrefix("בוט ")
+            .removePrefix("היי גרוויס ").removePrefix("היי ג'רוויס ").removePrefix("היי ג'ארוויס ")
+            .removePrefix("היי ").removePrefix("ג'רוויס ").removePrefix("גרוויס ").removePrefix("ג'ארוויס ").trim()
         if (cleanOpenQ.startsWith("פתח ") || cleanOpenQ.startsWith("תפתח ") || cleanOpenQ.startsWith("לפתוח ") || cleanOpenQ.startsWith("הפעל ") || cleanOpenQ.startsWith("תפעיל ") || cleanOpenQ.startsWith("open ")) {
             val rawTarget = cleanOpenQ
                 .removePrefix("תפתח ")
@@ -1768,7 +1778,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val nameLow = prefs.assistantName.lowercase()
         if (q in listOf(nameLow, "היי", "הי", "שלום", "הלו", "אהלן", "היי $nameLow", "שלום $nameLow", "הלו $nameLow", "היי ג'ארוויס", "שלום ג'ארוויס", "ג'ארוויס", "hey jarvis", "jarvis", "hi", "hello")) {
-            return voiceManager.randomWakeAck(prefs.assistantName)
+            return voiceManager.randomWakeAck(PreferencesManager(this).assistantName)
         }
         if (q in listOf("מה נשמע", "מה קורה", "מה המצב", "איך אתה", "מה שלומך")) {
             return "הכול תקין ומהיר, אדוני. במה מטפלים?"
@@ -1798,7 +1808,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             return "מנמיך עוצמה, אדוני."
         }
         if (false) {
-            return voiceManager.randomWakeAck(prefs.assistantName)
+            return voiceManager.randomWakeAck(PreferencesManager(this).assistantName)
         }
         return when {
             ((q.contains("להוריד") || q.contains("תוריד") || q.contains("הורד")) && !q.contains("אפליקצי") && !q.contains("עדכון") && !q.contains("apk")) || q.contains("העבר מיוטיוב לגוגל") || q.contains("העתק קישור מיוטיוב") -> {

@@ -190,6 +190,8 @@ fun MapsTransitScreen(
     }
 
     var gpsAccuracyMeters by remember { mutableStateOf<Int?>(null) }
+    var lastGpsFixMs by remember { mutableStateOf(0L) }
+    var lastAnyFixMs by remember { mutableStateOf(0L) }
     var speedKmh by remember { mutableIntStateOf(0) }
     var hasGpsLock by remember { mutableStateOf(false) }
     var activeLocationListener by remember { mutableStateOf<android.location.LocationListener?>(null) }
@@ -208,9 +210,18 @@ fun MapsTransitScreen(
 
     @SuppressLint("MissingPermission")
     fun applyBestLocation(loc: android.location.Location) {
+        val nowMs = System.currentTimeMillis()
+        val isGpsOrFused = loc.provider == LocationManager.GPS_PROVIDER ||
+            (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && loc.provider == LocationManager.FUSED_PROVIDER)
+        // Portable MiFi routers cache old Wi-Fi MAC locations: ignore NETWORK_PROVIDER when GPS/FUSED fixed recently
+        if (!isGpsOrFused && nowMs - lastGpsFixMs < 15_000L) return
+        if (isGpsOrFused) lastGpsFixMs = nowMs
+
         speedKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).toInt().coerceAtLeast(0) else 0
         val curAcc = gpsAccuracyMeters
-        if (curAcc == null || loc.accuracy <= curAcc + 25f || loc.provider == LocationManager.GPS_PROVIDER || (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && loc.provider == LocationManager.FUSED_PROVIDER)) {
+        val isFresher = (nowMs - lastAnyFixMs) >= 1200L && loc.accuracy <= 120f
+        if (curAcc == null || isGpsOrFused || isFresher || loc.accuracy <= curAcc + 25f) {
+            lastAnyFixMs = nowMs
             if (loc.hasBearing() && loc.speed > 0.6f) {
                 userBearing = loc.bearing
             } else {
@@ -225,7 +236,7 @@ fun MapsTransitScreen(
                 myLon = loc.longitude
             }
             gpsAccuracyMeters = loc.accuracy.toInt()
-            val provLabel = if (loc.provider == LocationManager.GPS_PROVIDER) "GPS" else "רשת"
+            val provLabel = if (loc.provider == LocationManager.GPS_PROVIDER) "GPS" else if (isGpsOrFused) "Fused" else "רשת"
             locationSourceLabel = "📡 $provLabel (${loc.accuracy.toInt()}מ')"
         }
     }
@@ -257,7 +268,16 @@ fun MapsTransitScreen(
                 for (p in providers) {
                     if (try { lm.isProviderEnabled(p) } catch (_: Throwable) { false }) {
                         try {
-                            lm.requestLocationUpdates(p, 800L, 1f, continuousListener, android.os.Looper.getMainLooper())
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                val req = android.location.LocationRequest.Builder(500L)
+                                    .setMinUpdateIntervalMillis(400L)
+                                    .setMinUpdateDistanceMeters(0f)
+                                    .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
+                                    .build()
+                                lm.requestLocationUpdates(p, req, context.mainExecutor, continuousListener)
+                            } else {
+                                lm.requestLocationUpdates(p, 500L, 0f, continuousListener, android.os.Looper.getMainLooper())
+                            }
                         } catch (_: Throwable) {}
                     }
                 }

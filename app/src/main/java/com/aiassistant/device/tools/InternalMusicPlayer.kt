@@ -20,6 +20,26 @@ object InternalMusicPlayer {
     var isShuffleOn: Boolean = true
     var isRepeatOne: Boolean = false
     var isPlayingNow: Boolean = false
+    private var musicFocusRequest: android.media.AudioFocusRequest? = null
+    private val focusListener = android.media.AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                try { mediaPlayer?.setVolume(0.25f, 0.25f) } catch (_: Throwable) {}
+            }
+            android.media.AudioManager.AUDIOFOCUS_GAIN -> {
+                try { mediaPlayer?.setVolume(1.0f, 1.0f) } catch (_: Throwable) {}
+            }
+            android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                try {
+                    if (mediaPlayer?.isPlaying == true) {
+                        mediaPlayer?.pause()
+                        isPlayingNow = false
+                        isPlayingFlow.value = false
+                    }
+                } catch (_: Throwable) {}
+            }
+        }
+    }
     var currentTrackTitle: String = "אין שיר מתנגן"
     var currentTrackArtist: String = ""
     val isActiveFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -276,26 +296,29 @@ object InternalMusicPlayer {
             if (state == android.media.session.PlaybackState.STATE_PLAYING) {
                 val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                 try {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) am.clearCommunicationDevice()
-                    else {
-                        @Suppress("DEPRECATION")
-                        am.stopBluetoothSco()
+                    if (am.mode != android.media.AudioManager.MODE_NORMAL) {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) am.clearCommunicationDevice()
+                        else {
+                            @Suppress("DEPRECATION")
+                            am.stopBluetoothSco()
+                        }
+                        am.mode = android.media.AudioManager.MODE_NORMAL
                     }
-                    if (am.mode != android.media.AudioManager.MODE_NORMAL) am.mode = android.media.AudioManager.MODE_NORMAL
                 } catch (_: Throwable) {}
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+                    val req = musicFocusRequest ?: android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
                         .setAudioAttributes(
                             AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_MEDIA)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                                 .build()
                         )
-                        .build()
+                        .setOnAudioFocusChangeListener(focusListener)
+                        .build().also { musicFocusRequest = it }
                     am.requestAudioFocus(req)
                 } else {
                     @Suppress("DEPRECATION")
-                    am.requestAudioFocus(null, android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.AUDIOFOCUS_GAIN)
+                    am.requestAudioFocus(focusListener, android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.AUDIOFOCUS_GAIN)
                 }
             }
             ensureMediaSession(context)

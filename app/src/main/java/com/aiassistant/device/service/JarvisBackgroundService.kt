@@ -50,16 +50,337 @@ class JarvisBackgroundService : Service() {
         } else {
             startForeground(NOTIF_ID, buildNotification())
         }
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JarvisAI::ScreenOffMicLock").apply {
-            acquire(60 * 60 * 1000L)
-        }
+        // No permanent WakeLock: saves battery when screen is off
         voiceManager = VoiceManager(this)
         VoiceManager.ensureMicReady(this)
         try { stopService(Intent(this, JarvisOverlayService::class.java)) } catch (_: Throwable) {}
         startScreenOffLoop()
         startRedAlertMonitor()
         startUltronDeparturePredictor()
+        startNewMusicMonitor()
+    }
+
+    @Volatile
+    private var awakeUntilMs: Long = 0L
+    @Volatile
+    private var pendingWazeDestination: String = ""
+    @Volatile
+    private var pendingWazeExpiresMs: Long = 0L
+
+    private fun isScreenExplainQuery(cmd: String): Boolean {
+        val triggers = listOf(
+            "תסתכל", "הסתכל", "תראה מה", "תגיד לי מה יש פה", "מה יש פה", "מה זה",
+            "מה אני רואה", "מה קורה פה", "מה כתוב פה", "מה מופיע", "מה על המסך",
+            "על מה אני מסתכל", "תסביר לי מה", "תסביר מה", "הסבר מסך", "בדוק מסך",
+            "what is this", "whats on screen", "look at this"
+        )
+        if (cmd.contains("לאכול")) return false
+        return triggers.any { cmd.contains(it) }
+    }
+
+    private fun extractTravelDestination(cmd: String): Pair<String, Boolean>? {
+        val walkOnly = cmd.contains("הליכה") || cmd.contains("ברגל")
+        val rx1 = Regex("(?:כמה זמן|כמה דקות|כמה רחוק|מה המרחק|כמה זמן נסיעה|כמה זמן הליכה|כמה זמן לוקח להגיע)(?:\s+זה)?(?:\s+מפה|\s+מכאן)?\s+(?:ל|אל|עד\s+ל?)?(.+)")
+        rx1.find(cmd)?.let { m ->
+            val d = m.groupValues[1].trim().removePrefix("ל").trim()
+            if (d.length >= 2) return d to walkOnly
+        }
+        val rx2 = Regex("(?:מפה|מכאן)\s+(?:ל|אל)(.+?)\s+(?:כמה זמן|כמה דקות|כמה רחוק)")
+        rx2.find(cmd)?.let { m ->
+            val d = m.groupValues[1].trim()
+            if (d.length >= 2) return d to walkOnly
+        }
+        return null
+    }
+
+    private fun extractNewSongArtistQuery(cmd: String): Pair<Boolean, String> {
+        val rxArtist = Regex("(?:האם |תבדוק אם |בדוק אם |בדוק לי אם )?(.+?)\s+(?:הוציא|הוציאה|שחרר|שחררה)\s+(?:שיר|אלבום|סינגל|קליפ)(?:\s+חדש)?")
+        rxArtist.find(cmd)?.let { m ->
+            val artist = m.groupValues[1].trim()
+            if (artist.length in 2..40) return true to artist
+        }
+        val triggers = listOf("שירים חדשים", "שיר חדש", "מה חדש ביוטיוב", "עדכוני שירים", "זמרים הוציאו")
+        if (triggers.any { cmd.contains(it) }) return true to ""
+        return false to ""
+    }
+
+    private fun startNewMusicMonitor() {
+        serviceScope.launch(Dispatchers.IO) {
+            delay(30_000L)
+            while (isActive) {
+                try {
+                    com.aiassistant.device.tools.MusicYouTubeBridge(this@JarvisBackgroundService).syncAndCheck(forceCheck = false)
+                } catch (_: Throwable) {}
+                delay(6 * 3600_000L)
+            }
+        }
+    }
+
+    private fun isNearbyFoodQuery(cmd: String): Boolean {
+        val foodTriggers = listOf(
+            "מה יש פה לאכול", "מה יש לאכול", "איפה יש לאכול", "איפה אוכלים",
+            "אוכל פה", "אוכל בסביבה", "אוכל לידי", "מסעדות פה", "מסעדות בסביבה",
+            "יש פה אוכל", "מה יש באזור לאכול", "איפה אפשר לאכול", "בא לי לאכול"
+        )
+        return foodTriggers.any { cmd.contains(it) }
+    }
+
+    private fun getCurrentBestLocation(): android.location.Location? {
+        return try {
+            val hasLoc = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!hasLoc) return null
+            val lm = getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            val gps = try { lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) } catch (_: Throwable) { null }
+            val net = try { lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) } catch (_: Throwable) { null }
+            val pas = try { lm.getLastKnownLocation(android.location.LocationManager.PASSIVE_PROVIDER) } catch (_: Throwable) { null }
+            listOfNotNull(gps, net, pas).maxByOrNull { it.time }
+        } catch (_: Throwable) { null }
+    }
+
+    private suspend fun checkTravelTimeOnly(destQuery: String, walkOnly: Boolean): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val loc = getCurrentBestLocation() ?: return@withContext "אין לי כרגע קליטת מיקום כדי לחשב זמן נסיעה, אדוני."
+        val client = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        try {
+            val encDest = java.net.URLEncoder.encode(destQuery, "UTF-8")
+            val geoUrl = "https://nominatim.openstreetmap.org/search?q=$encDest&format=json&limit=1&countrycodes=il&accept-language=he"
+            val geoBody = client.newCall(okhttp3.Request.Builder().url(geoUrl).header("User-Agent", "JarvisAI/1.0").build()).execute().use { r ->
+                if (r.isSuccessful) r.body?.string().orEmpty() else ""
+            }
+            val arr = org.json.JSONArray(geoBody)
+            if (arr.length() == 0) return@withContext "לא מצאתי את היעד $destQuery, אדוני."
+            val first = arr.getJSONObject(0)
+            val dLat = first.optString("lat").toDoubleOrNull() ?: return@withContext "לא מצאתי קואורדינטות ל$destQuery."
+            val dLon = first.optString("lon").toDoubleOrNull() ?: return@withContext "לא מצאתי קואורדינטות ל$destQuery."
+            val cleanName = first.optString("display_name", destQuery).split(",").take(2).joinToString(", ").ifBlank { destQuery }
+
+            val driveUrl = "https://router.project-osrm.org/route/v1/driving/${loc.longitude},${loc.latitude};$dLon,$dLat?overview=false"
+            val driveBody = client.newCall(okhttp3.Request.Builder().url(driveUrl).build()).execute().use { r ->
+                if (r.isSuccessful) r.body?.string().orEmpty() else ""
+            }
+            val routes = org.json.JSONObject(driveBody).optJSONArray("routes")
+            if (routes == null || routes.length() == 0) return@withContext "לא הצלחתי לחשב מסלול ל$destQuery."
+            val route0 = routes.getJSONObject(0)
+            val distMeters = route0.optDouble("distance", 0.0)
+            val driveSec = route0.optDouble("duration", 0.0)
+            val driveMin = kotlin.math.ceil(driveSec / 60.0).toInt().coerceAtLeast(1)
+            val km = distMeters / 1000.0
+            val kmStr = String.format(java.util.Locale.US, "%.1f", km)
+
+            // Walking time (~4.8 km/h -> 12.5 min/km, or OSRM foot if short)
+            var walkMin = kotlin.math.ceil(km * 12.5).toInt().coerceAtLeast(1)
+            if (km <= 8.0) {
+                try {
+                    val footUrl = "https://router.project-osrm.org/route/v1/foot/${loc.longitude},${loc.latitude};$dLon,$dLat?overview=false"
+                    val footBody = client.newCall(okhttp3.Request.Builder().url(footUrl).build()).execute().use { r ->
+                        if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                    }
+                    val fRoutes = org.json.JSONObject(footBody).optJSONArray("routes")
+                    if (fRoutes != null && fRoutes.length() > 0) {
+                        val fSec = fRoutes.getJSONObject(0).optDouble("duration", 0.0)
+                        if (fSec > 0) walkMin = kotlin.math.ceil(fSec / 60.0).toInt().coerceAtLeast(1)
+                    }
+                } catch (_: Throwable) {}
+            }
+
+            pendingWazeDestination = destQuery
+            pendingWazeExpiresMs = System.currentTimeMillis() + 22_000L
+            awakeUntilMs = System.currentTimeMillis() + 22_000L
+
+            if (walkOnly) {
+                "ל$cleanName המרחק הוא $kmStr קילומטר, כ-$walkMin דקות הליכה (וברכב כ-$driveMin דקות). רוצה שאפתח ניווט?"
+            } else {
+                "ל$cleanName המרחק הוא $kmStr קילומטר: ברכב כ-$driveMin דקות, וברגל כ-$walkMin דקות. רוצה שאפתח את וויז?"
+            }
+        } catch (_: Throwable) {
+            "היתה תקלה בבדיקת המסלול ל$destQuery, אדוני."
+        }
+    }
+
+    private suspend fun checkNearbyFoodVoice(): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val loc = getCurrentBestLocation() ?: return@withContext "אין לי כרגע קליטת מיקום כדי לבדוק אוכל בסביבה, אדוני."
+        val client = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        data class Spot(val name: String, val dist: Int, val cat: String)
+        val spots = mutableListOf<Spot>()
+        try {
+            val query = "[out:json][timeout:8];(node['amenity'~'restaurant|fast_food|cafe|bakery'](around:1500,${loc.latitude},${loc.longitude});way['amenity'~'restaurant|fast_food|cafe|bakery'](around:1500,${loc.latitude},${loc.longitude}););out center 35;"
+            val enc = java.net.URLEncoder.encode(query, "UTF-8")
+            val endpoints = listOf(
+                "https://overpass-api.de/api/interpreter?data=$enc",
+                "https://overpass.kumi.systems/api/interpreter?data=$enc"
+            )
+            var body = ""
+            for (ep in endpoints) {
+                body = try {
+                    client.newCall(okhttp3.Request.Builder().url(ep).header("User-Agent", "JarvisAI/1.0").build()).execute().use { r ->
+                        if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                    }
+                } catch (_: Throwable) { "" }
+                if (body.trim().startsWith("{")) break
+            }
+            if (body.trim().startsWith("{")) {
+                val elements = org.json.JSONObject(body).optJSONArray("elements")
+                if (elements != null) {
+                    for (i in 0 until elements.length()) {
+                        val el = elements.getJSONObject(i)
+                        val tags = el.optJSONObject("tags") ?: continue
+                        val name = tags.optString("name:he", "").ifBlank { tags.optString("name", "") }.trim()
+                        if (name.isBlank()) continue
+                        val pLat = el.optDouble("lat", Double.NaN).let { if (it.isNaN()) el.optJSONObject("center")?.optDouble("lat", Double.NaN) ?: Double.NaN else it }
+                        val pLon = el.optDouble("lon", Double.NaN).let { if (it.isNaN()) el.optJSONObject("center")?.optDouble("lon", Double.NaN) ?: Double.NaN else it }
+                        if (pLat.isNaN() || pLon.isNaN()) continue
+                        val res = FloatArray(1)
+                        android.location.Location.distanceBetween(loc.latitude, loc.longitude, pLat, pLon, res)
+                        val dist = res[0].toInt()
+                        val comb = (name + " " + tags.optString("cuisine", "") + " " + tags.optString("amenity", "")).lowercase()
+                        val cat = when {
+                            comb.contains("meat") || comb.contains("burger") || comb.contains("shawarma") || comb.contains("grill") || comb.contains("steak") || comb.contains("בשרי") || comb.contains("שווארמה") || comb.contains("בורגר") || comb.contains("פלאפל") || comb.contains("בגט") || comb.contains("באגט") || comb.contains("שניצל") -> "בשרי ובגטים"
+                            comb.contains("dairy") || comb.contains("pizza") || comb.contains("cafe") || comb.contains("coffee") || comb.contains("bakery") || comb.contains("ice_cream") || comb.contains("חלבי") || comb.contains("פיצה") || comb.contains("קפה") || comb.contains("מאפייה") || comb.contains("טוסט") -> "חלבי"
+                            else -> "מסעדות"
+                        }
+                        spots.add(Spot(name, dist, cat))
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+
+        if (spots.isEmpty()) {
+            return@withContext "לא מצאתי מקומות אוכל ממופים ברדיוס קילומטר וחצי, אדוני."
+        }
+        val sorted = spots.distinctBy { it.name }.sortedBy { it.dist }
+        val meat = sorted.filter { it.cat == "בשרי ובגטים" }.take(2)
+        val dairy = sorted.filter { it.cat == "חלבי" }.take(2)
+        val other = sorted.filter { it.cat == "מסעדות" }.take(2)
+        val parts = mutableListOf<String>()
+        if (meat.isNotEmpty()) parts.add("בבשרי ובגטים יש את " + meat.joinToString(" ו-") { "${it.name} (${it.dist} מטר)" })
+        if (dairy.isNotEmpty()) parts.add("בחלבי יש את " + dairy.joinToString(" ו-") { "${it.name} (${it.dist} מטר)" })
+        if (other.isNotEmpty()) parts.add("ובמסעדות יש את " + other.joinToString(" ו-") { "${it.name} (${it.dist} מטר)" })
+        "בסביבה שלך, אדוני: " + parts.joinToString("; ") + "."
+    }
+
+    private fun normalizeHebrewSpeech(raw: String): String {
+        return raw.trim()
+            .replace("'", "")
+            .replace("׳", "")
+            .replace("״", "")
+            .replace(",", " ")
+            .replace(".", " ")
+            .replace("?", " ")
+            .replace("!", " ")
+            .replace(Regex("\s+"), " ")
+            .trim()
+    }
+
+    private fun stripWakePrefix(norm: String): Pair<Boolean, String> {
+        val prefixes = listOf(
+            "היי בוט", "הי בוט", "היי גרוויס", "הי גרוויס", "היי גארוויס", "הי גארוויס",
+            "היי גרויס", "היי גארויס", "hey bot", "hey jarvis", "jarvis",
+            "גרוויס", "גארוויס", "גרויס", "בוט"
+        )
+        val lower = norm.lowercase()
+        for (p in prefixes) {
+            if (lower == p) return true to ""
+            if (lower.startsWith("$p ")) {
+                return true to norm.substring(p.length).trim()
+            }
+        }
+        return false to norm
+    }
+
+    private fun tryExecuteInstantCommand(rawSpoken: String): String? {
+        val norm = normalizeHebrewSpeech(rawSpoken)
+        if (norm.isBlank()) return null
+        val (hasWake, cmdRaw) = stripWakePrefix(norm)
+        if (hasWake && cmdRaw.isBlank()) {
+            awakeUntilMs = System.currentTimeMillis() + 12_000L
+            return voiceManager.randomWakeAck(PreferencesManager(this).assistantName)
+        }
+        val cmd = cmdRaw.lowercase()
+        val appAliases = linkedMapOf(
+            "יוטיוב" to ("YouTube" to "יוטיוב"),
+            "youtube" to ("YouTube" to "יוטיוב"),
+            "וואטסאפ" to ("WhatsApp" to "וואטסאפ"),
+            "ווטסאפ" to ("WhatsApp" to "וואטסאפ"),
+            "whatsapp" to ("WhatsApp" to "וואטסאפ"),
+            "וויז" to ("Waze" to "וויז"),
+            "וייז" to ("Waze" to "וויז"),
+            "waze" to ("Waze" to "וויז"),
+            "מפות" to ("Maps" to "מפות"),
+            "טלפון" to ("Phone" to "טלפון"),
+            "חייגן" to ("Phone" to "טלפון"),
+            "הגדרות" to ("Settings" to "הגדרות"),
+            "מצלמה" to ("Camera" to "מצלמה"),
+            "כרום" to ("Chrome" to "כרום"),
+            "דפדפן" to ("Chrome" to "דפדפן"),
+            "גוגל" to ("Google" to "גוגל"),
+            "טלגרם" to ("Telegram" to "טלגרם"),
+            "ספוטיפיי" to ("Spotify" to "ספוטיפיי"),
+            "ג'ימייל" to ("Gmail" to "ג'ימייל"),
+            "גמייל" to ("Gmail" to "ג'ימייל"),
+            "מייל" to ("Gmail" to "מייל")
+        )
+        val openPrefixes = listOf("פתח לי את ", "תפתח לי את ", "פתח את ", "תפתח את ", "פתח לי ", "תפתח לי ", "פתח ", "תפתח ", "לפתוח ", "הפעל ", "תפעיל ", "open ")
+        for (op in openPrefixes) {
+            if (cmd.startsWith(op)) {
+                val targetRaw = cmd.removePrefix(op).removePrefix("את ").trim()
+                if (targetRaw.isNotBlank()) {
+                    val match = appAliases.entries.firstOrNull { targetRaw.contains(it.key) }
+                    val pkgTarget = match?.value?.first ?: targetRaw
+                    val spokenTarget = match?.value?.second ?: targetRaw
+                    val res = com.aiassistant.device.tools.AppLauncherTool(this).launchApp(pkgTarget)
+                    return if (res.has("error")) {
+                        "לא מצאתי את $spokenTarget, אדוני."
+                    } else {
+                        "פתחתי את $spokenTarget, אדוני."
+                    }
+                }
+            }
+        }
+        if (cmd == "מה השעה" || cmd == "שעה" || cmd == "תגיד לי מה השעה") {
+            val cal = java.util.Calendar.getInstance()
+            val hh = cal.get(java.util.Calendar.HOUR_OF_DAY)
+            val mm = cal.get(java.util.Calendar.MINUTE).toString().padStart(2, '0')
+            return "השעה עכשיו היא $hh:$mm, אדוני."
+        }
+        if (cmd.contains("הפעל מוזיקה") || cmd.contains("תנגן מוזיקה") || cmd.contains("שים מוזיקה") || cmd == "מוזיקה") {
+            com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(this)
+            return "מפעיל מוזיקה, אדוני."
+        }
+        if (cmd.contains("עצור מוזיקה") || cmd.contains("כבה מוזיקה") || cmd.contains("תפסיק מוזיקה") || cmd.contains("כבה שירים")) {
+            com.aiassistant.device.tools.InternalMusicPlayer.stop(this)
+            return "כיביתי את המוזיקה, אדוני."
+        }
+        if (cmd.contains("דבר מהרמקול") || cmd.contains("הפעל רמקול חיצוני")) {
+            PreferencesManager(this).forceExternalSpeaker = true
+            return "עברתי לרמקול החיצוני, אדוני."
+        }
+        if (pendingWazeDestination.isNotBlank() && System.currentTimeMillis() < pendingWazeExpiresMs &&
+            (cmd == "כן" || cmd == "בטח" || cmd == "פתח" || cmd == "תפתח" || cmd.contains("פתח וויז") || cmd.contains("פתח את וויז") || cmd == "סע")
+        ) {
+            val dest = pendingWazeDestination
+            pendingWazeDestination = ""
+            pendingWazeExpiresMs = 0L
+            try {
+                val enc = java.net.URLEncoder.encode(dest, "UTF-8")
+                val wazeIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://waze.com/ul?q=$enc&navigate=yes")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val acc = AssistantAccessibilityService.instance
+                if (acc != null) acc.startActivity(wazeIntent) else startActivity(wazeIntent)
+            } catch (_: Throwable) {}
+            return "פותח את וויז ל$dest, אדוני."
+        }
+        if (isScreenExplainQuery(cmd)) {
+            AssistantAccessibilityService.instance?.triggerBackgroundScreenExplain(cmdRaw)
+            return ""
+        }
+        return null
     }
 
     private fun startScreenOffLoop() {
@@ -72,58 +393,127 @@ class JarvisBackgroundService : Service() {
 
         serviceScope.launch {
             while (isActive) {
-                if (isForegroundMicBusy || VoiceManager.isSpeaking) {
-                    if (isForegroundMicBusy) VoiceProfileManager.forceReleaseSharedRecorder()
-                    delay(350)
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                val bm = getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+                val shouldListenNow = pm.isInteractive || bm.isCharging || VoiceManager.isBluetoothHeadsetConnected(this@JarvisBackgroundService)
+                if (!shouldListenNow || isForegroundMicBusy || VoiceManager.isSpeaking) {
+                    if (isForegroundMicBusy || !shouldListenNow) VoiceProfileManager.forceReleaseSharedRecorder()
+                    delay(if (!shouldListenNow) 1200 else 180)
                     continue
                 }
-                // Local VAD with lowered 200.0 threshold + pre-roll buffer
-                val samples = try {
-                    voiceProfile.recordUtteranceWithVad(
-                        maxDurationMs = 60000,
-                        silenceTimeoutMs = 900,
-                        shouldStop = { !isActive || isForegroundMicBusy || VoiceManager.isSpeaking }
-                    )
-                } catch (_: Throwable) { null }
-                if (samples == null || isForegroundMicBusy || VoiceManager.isSpeaking) {
-                    delay(160)
-                    continue
+                val hasSr = kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    SpeechRecognizer.isRecognitionAvailable(this@JarvisBackgroundService)
                 }
-                if (prefs.apiKey.isBlank()) {
+                if (hasSr) {
                     VoiceProfileManager.forceReleaseSharedRecorder()
                     val spoken = listenOnceViaSpeechRecognizer().trim()
-                    val norm = spoken.lowercase().replace("'", "").replace("׳", "")
-                    if (norm.contains("גרוויס") || norm.contains("גארוויס") || norm.contains("jarvis")) {
-                        val ack = voiceManager.randomWakeAck(prefs.assistantName)
-                        val done = CompletableDeferred<Unit>()
-                        voiceManager.speak(ack, instantLocal = true) { done.complete(Unit) }
-                        done.await()
+                    if (spoken.isBlank() || isForegroundMicBusy || VoiceManager.isSpeaking) {
+                        delay(120)
+                        continue
                     }
-                    delay(200)
-                    continue
-                }
-                val wavB64 = Base64.encodeToString(voiceProfile.pcmToWavBytes(samples), Base64.NO_WRAP)
-                // Dedicated fast audio listener model (separate quota from main chat model)
-                val bgModel = if (prefs.modelName.contains("3.5")) "gemini-2.5-flash" else prefs.modelName.ifBlank { "gemini-2.5-flash" }
-                val res = engine.runAudioTurn(
-                    wavBase64 = wavB64,
-                    apiKey = prefs.apiKey,
-                    model = bgModel,
-                    systemPrompt = "אתה סוכן הקשבה חיצונית של ג'ארוויס (גרוויס). אם המשתמש אומר 'היי גרוויס' / 'גרוויס' / 'ג'ארוויס' ענה בקצרה 'כן אדוני?'. אם הוא אומר פקודה (פתח אפליקציה/שלח הודעה/חפש/צלם מסך/מה השעה/תדליק שיר), בצע מיד וענה בקצרה בעברית. אם זה רעש רקע או דיבור לא קשור החזר [SILENT].",
-                    requireConfirmationForSensitive = false,
-                    maxSteps = 4,
-                    onToolLog = { _, _, _, _ -> },
-                    onConfirmSensitiveTool = { true }
-                )
-                res.onSuccess { reply ->
-                    val clean = reply.trim()
-                    if (clean.isNotBlank() && !clean.contains("[SILENT]")) {
-                        val done = CompletableDeferred<Unit>()
-                        voiceManager.speak(clean) { done.complete(Unit) }
-                        done.await()
+                    val instantReply = tryExecuteInstantCommand(spoken)
+                    if (instantReply != null) {
+                        if (instantReply.isNotBlank()) {
+                            val done = CompletableDeferred<Unit>()
+                            voiceManager.speak(instantReply, instantLocal = true) { done.complete(Unit) }
+                            kotlinx.coroutines.withTimeoutOrNull(8_000L) { done.await() }
+                        }
+                        delay(80)
+                        continue
                     }
+                    val norm = normalizeHebrewSpeech(spoken)
+                    val (hasWake, cmdText) = stripWakePrefix(norm)
+                    val cmdLower = cmdText.lowercase()
+                    val travelMatch = extractTravelDestination(cmdLower)
+                    if (travelMatch != null) {
+                        val reply = checkTravelTimeOnly(travelMatch.first, travelMatch.second)
+                        val done = CompletableDeferred<Unit>()
+                        voiceManager.speak(reply, instantLocal = true) { done.complete(Unit) }
+                        kotlinx.coroutines.withTimeoutOrNull(14_000L) { done.await() }
+                        delay(80)
+                        continue
+                    }
+                    val (isSongCheck, songArtist) = extractNewSongArtistQuery(cmdLower)
+                    if (isSongCheck) {
+                        val reply = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                            com.aiassistant.device.tools.MusicYouTubeBridge(this@JarvisBackgroundService).checkArtistOrAllVoice(songArtist)
+                        }
+                        val done = CompletableDeferred<Unit>()
+                        voiceManager.speak(reply) { done.complete(Unit) }
+                        kotlinx.coroutines.withTimeoutOrNull(18_000L) { done.await() }
+                        delay(80)
+                        continue
+                    }
+                    if (isNearbyFoodQuery(cmdLower)) {
+                        val reply = checkNearbyFoodVoice()
+                        val done = CompletableDeferred<Unit>()
+                        voiceManager.speak(reply, instantLocal = true) { done.complete(Unit) }
+                        kotlinx.coroutines.withTimeoutOrNull(16_000L) { done.await() }
+                        delay(80)
+                        continue
+                    }
+                    val isAwake = hasWake || System.currentTimeMillis() < awakeUntilMs
+                    if (isAwake && cmdText.isNotBlank() && prefs.apiKey.isNotBlank()) {
+                        awakeUntilMs = 0L
+                        val bgModel = prefs.modelName.ifBlank { "gemini-2.5-flash-lite" }
+                        val res = engine.runTextTurn(
+                            userMessage = cmdText,
+                            apiKey = prefs.apiKey,
+                            model = bgModel,
+                            systemPrompt = "אתה ג'ארוויס (גרוויס), העוזר הקולי המהיר. בצע מיד את בקשת המשתמש וענה בעברית קצרה וטבעית (משפט אחד).",
+                            requireConfirmationForSensitive = false,
+                            maxSteps = 4,
+                            onToolLog = { _, _, _, _ -> },
+                            onConfirmSensitiveTool = { true }
+                        )
+                        res.onSuccess { reply ->
+                            val clean = reply.trim()
+                            if (clean.isNotBlank() && !clean.contains("[SILENT]")) {
+                                val done = CompletableDeferred<Unit>()
+                                voiceManager.speak(clean, instantLocal = true) { done.complete(Unit) }
+                                kotlinx.coroutines.withTimeoutOrNull(12_000L) { done.await() }
+                            }
+                        }.onFailure {
+                            val done = CompletableDeferred<Unit>()
+                            voiceManager.speak("יש תקלה בחיבור, אדוני.", instantLocal = true) { done.complete(Unit) }
+                            kotlinx.coroutines.withTimeoutOrNull(6_000L) { done.await() }
+                        }
+                    }
+                    delay(100)
+                } else {
+                    val samples = try {
+                        voiceProfile.recordUtteranceWithVad(
+                            maxDurationMs = 20000,
+                            silenceTimeoutMs = 450,
+                            shouldStop = { !isActive || isForegroundMicBusy || VoiceManager.isSpeaking }
+                        )
+                    } catch (_: Throwable) { null }
+                    if (samples == null || isForegroundMicBusy || VoiceManager.isSpeaking || prefs.apiKey.isBlank()) {
+                        delay(180)
+                        continue
+                    }
+                    val wavB64 = Base64.encodeToString(voiceProfile.pcmToWavBytes(samples), Base64.NO_WRAP)
+                    val bgModel = prefs.modelName.ifBlank { "gemini-2.5-flash-lite" }
+                    val res = engine.runAudioTurn(
+                        wavBase64 = wavB64,
+                        apiKey = prefs.apiKey,
+                        model = bgModel,
+                        systemPrompt = "אתה סוכן הקשבה חיצונית של ג'ארוויס. אם המשתמש אומר 'היי בוט' או 'היי גרוויס' ענה 'כן אדוני?'. אם הוא אומר פקודה (כגון פתח יוטיוב), בצע מיד וענה בקצרה בעברית. אם זה רעש רקע החזר [SILENT].",
+                        requireConfirmationForSensitive = false,
+                        maxSteps = 4,
+                        onToolLog = { _, _, _, _ -> },
+                        onConfirmSensitiveTool = { true }
+                    )
+                    res.onSuccess { reply ->
+                        val clean = reply.trim()
+                        if (clean.isNotBlank() && !clean.contains("[SILENT]")) {
+                            val done = CompletableDeferred<Unit>()
+                            voiceManager.speak(clean, instantLocal = true) { done.complete(Unit) }
+                            kotlinx.coroutines.withTimeoutOrNull(10_000L) { done.await() }
+                        }
+                    }
+                    delay(150)
                 }
-                delay(200)
             }
         }
     }
@@ -152,6 +542,9 @@ class JarvisBackgroundService : Service() {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 350L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 220L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 550L)
                 }
                 sr.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {}
@@ -160,10 +553,7 @@ class JarvisBackgroundService : Service() {
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {
                         if (lastPartial.isNotBlank()) {
-                            serviceScope.launch {
-                                delay(120)
-                                kotlinx.coroutines.withContext(Dispatchers.Main) { finish(lastPartial) }
-                            }
+                            finish(lastPartial)
                         }
                     }
                     override fun onPartialResults(partialResults: Bundle?) {
@@ -172,7 +562,7 @@ class JarvisBackgroundService : Service() {
                             lastPartial = partial
                             silenceJob?.cancel()
                             silenceJob = serviceScope.launch {
-                                delay(450)
+                                delay(240)
                                 kotlinx.coroutines.withContext(Dispatchers.Main) { finish(lastPartial) }
                             }
                         }

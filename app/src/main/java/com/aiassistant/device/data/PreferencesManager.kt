@@ -136,8 +136,14 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putLong("saved_home_lon", java.lang.Double.doubleToRawLongBits(value)).apply()
 
     var liveVoiceName: String
-        get() = prefs.getString("gemini_live_voice", "Enceladus") ?: "Enceladus"
-        set(value) = prefs.edit().putString("gemini_live_voice", value.trim()).apply()
+        get() {
+            if (!prefs.getBoolean("voice_migrated_v95", false)) {
+                prefs.edit().putBoolean("voice_migrated_v95", true).putString("gemini_live_voice", "Schedar").apply()
+                return "Schedar"
+            }
+            return (prefs.getString("gemini_live_voice", "Schedar") ?: "Schedar").ifBlank { "Schedar" }
+        }
+        set(value) = prefs.edit().putBoolean("voice_migrated_v95", true).putString("gemini_live_voice", value.trim()).apply()
 
     var useGeminiLiveVoice: Boolean
         get() = prefs.getBoolean("use_gemini_live_voice", true)
@@ -164,8 +170,12 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putBoolean("morning_briefing_enabled", value).apply()
 
     var runWhenScreenOff: Boolean
-        get() = prefs.getBoolean("run_when_screen_off", false)
+        get() = prefs.getBoolean("run_when_screen_off", true)
         set(value) = prefs.edit().putBoolean("run_when_screen_off", value).apply()
+
+    var forceExternalSpeaker: Boolean
+        get() = prefs.getBoolean("force_external_speaker", false)
+        set(value) = prefs.edit().putBoolean("force_external_speaker", value).apply()
 
     var requireConfirmationForSensitiveTools: Boolean
         get() = prefs.getBoolean("confirm_sensitive_tools", false)

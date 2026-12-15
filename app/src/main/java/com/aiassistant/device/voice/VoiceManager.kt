@@ -38,6 +38,7 @@ class VoiceManager(context: Context) {
     private var pendingTtsSpeech: Pair<String, (() -> Unit)?>? = null
     private var mediaPlayer: MediaPlayer? = null
     private var onSpeakDoneCallback: (() -> Unit)? = null
+    private var activeFocusRequest: android.media.AudioFocusRequest? = null
 
     init {
         tts = TextToSpeech(appContext) { status ->
@@ -50,7 +51,7 @@ class VoiceManager(context: Context) {
                 selectBestMaleVoice()
                 tts?.setAudioAttributes(
                     android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -93,14 +94,20 @@ class VoiceManager(context: Context) {
     fun preWarmCommonPhrases() {
         val key = prefs.getPrimaryApiKey()
         if (key.isBlank()) return
+        val vName = prefs.liveVoiceName.ifBlank { "Schedar" }
         val phrases = listOf(
             "בוצע, אדוני.",
             "כן אדוני?",
             "פותח, אדוני.",
-            "שולח, אדוני."
+            "שולח, אדוני.",
+            "פתחתי את יוטיוב, אדוני.",
+            "פתחתי את וואטסאפ, אדוני.",
+            "פתחתי את וויז, אדוני.",
+            "מפעיל מוזיקה, אדוני.",
+            "כיביתי את המוזיקה, אדוני."
         )
         phrases.forEach { phrase ->
-            fetchGeminiTtsAudio(phrase, key, "Enceladus")
+            fetchGeminiTtsAudio(phrase, key, vName)
         }
     }
 
@@ -134,17 +141,17 @@ class VoiceManager(context: Context) {
         fun ensureMicReady(context: Context) {
             try {
                 val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    try { am.clearCommunicationDevice() } catch (_: Throwable) {}
-                } else {
+                if (am.mode != android.media.AudioManager.MODE_NORMAL || am.isBluetoothScoOn) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        try { am.clearCommunicationDevice() } catch (_: Throwable) {}
+                    } else {
+                        @Suppress("DEPRECATION")
+                        am.isBluetoothScoOn = false
+                        @Suppress("DEPRECATION")
+                        try { am.stopBluetoothSco() } catch (_: Throwable) {}
+                    }
                     @Suppress("DEPRECATION")
-                    am.isBluetoothScoOn = false
-                    @Suppress("DEPRECATION")
-                    try { am.stopBluetoothSco() } catch (_: Throwable) {}
-                }
-                @Suppress("DEPRECATION")
-                am.isSpeakerphoneOn = false
-                if (am.mode != android.media.AudioManager.MODE_NORMAL) {
+                    am.isSpeakerphoneOn = false
                     am.mode = android.media.AudioManager.MODE_NORMAL
                 }
             } catch (_: Throwable) {}
@@ -155,6 +162,15 @@ class VoiceManager(context: Context) {
         isSpeaking = true
         val wrappedDone: () -> Unit = {
             isSpeaking = false
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                try {
+                    activeFocusRequest?.let { req ->
+                        val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                        am.abandonAudioFocusRequest(req)
+                    }
+                    activeFocusRequest = null
+                } catch (_: Throwable) {}
+            }
             ensureMicReady(appContext)
             onDone?.invoke()
         }
@@ -178,8 +194,6 @@ class VoiceManager(context: Context) {
                     withContext(Dispatchers.Main) { speakWithAndroidTts(text, wrappedDone) }
                 }
             }
-        } else if ((instantLocal || prefs.fastVoiceMode) && ttsReady) {
-            speakWithAndroidTts(text, wrappedDone)
         } else if (prefs.apiKey.isNotBlank()) {
             CoroutineScope(Dispatchers.IO).launch {
                 val key = prefs.getPrimaryApiKey()
@@ -239,14 +253,14 @@ class VoiceManager(context: Context) {
     }
 
     private fun fetchGeminiTtsAudio(text: String, apiKey: String, voiceName: String): File? {
-        val vName = "Enceladus"
+        val vName = voiceName.ifBlank { prefs.liveVoiceName.ifBlank { "Schedar" } }
         val activeKey = apiKey.split(",", "\n", ";").map { it.trim() }.firstOrNull { it.isNotBlank() } ?: apiKey.trim()
         val cacheDir = File(appContext.cacheDir, "tts_cache").apply { if (!exists()) mkdirs() }
         val cachedFile = File(cacheDir, "tts_${vName}_${text.trim().hashCode()}.wav")
         if (cachedFile.exists() && cachedFile.length() > 256) {
             return cachedFile
         }
-        val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts")
+        val models = listOf("gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview")
         for (ttsModel in models) {
             try {
                 val bodyJson = JSONObject().apply {
@@ -264,12 +278,12 @@ class VoiceManager(context: Context) {
                     }))
                     put("response_format", JSONObject().put("type", "audio"))
                     put("generation_config", JSONObject().apply {
-                        put("speech_config", JSONArray().put(JSONObject().put("voice", voiceName.ifBlank { "Enceladus" })))
+                        put("speech_config", JSONArray().put(JSONObject().put("voice", vName)))
                     })
                 }
                 val req = Request.Builder()
                     .url("https://generativelanguage.googleapis.com/v1beta/interactions")
-                    .header("x-goog-api-key", apiKey)
+                    .header("x-goog-api-key", activeKey)
                     .header("Content-Type", "application/json")
                     .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
@@ -286,7 +300,7 @@ class VoiceManager(context: Context) {
             }
         }
         // Fallback: standard generateContent with AUDIO modality
-        for (gcModel in listOf("gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts")) {
+        for (gcModel in listOf("gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview")) {
             try {
                 val gcBody = JSONObject().apply {
                     put("contents", JSONArray().put(JSONObject().apply {
@@ -410,25 +424,17 @@ class VoiceManager(context: Context) {
         try {
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                am.clearCommunicationDevice()
+                try { am.clearCommunicationDevice() } catch (_: Throwable) {}
             }
             @Suppress("DEPRECATION")
             am.isBluetoothScoOn = false
             @Suppress("DEPRECATION")
-            am.stopBluetoothSco()
+            try { am.stopBluetoothSco() } catch (_: Throwable) {}
             if (am.mode != android.media.AudioManager.MODE_NORMAL) {
                 am.mode = android.media.AudioManager.MODE_NORMAL
             }
-            val btConnected = isBluetoothHeadsetConnected(appContext)
-            if (forceSpeaker || !btConnected) {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    val spk = am.availableCommunicationDevices.firstOrNull {
-                        it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                    }
-                    if (spk != null) {
-                        am.setCommunicationDevice(spk)
-                    }
-                }
+            val wantSpeaker = forceSpeaker || prefs.forceExternalSpeaker
+            if (wantSpeaker) {
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = true
             } else {
@@ -440,12 +446,25 @@ class VoiceManager(context: Context) {
             if (curVol <= 1 && maxVol > 2) {
                 am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (maxVol * 0.75).toInt(), 0)
             }
-            @Suppress("DEPRECATION")
-            am.requestAudioFocus(
-                null,
-                android.media.AudioManager.STREAM_MUSIC,
-                android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-            )
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .build()
+                activeFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    android.media.AudioManager.STREAM_MUSIC,
+                    android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
         } catch (_: Throwable) {}
     }
 

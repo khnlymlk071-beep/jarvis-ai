@@ -29,7 +29,11 @@ class AssistantAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        setupCornerMusicGestures()
+        try {
+            val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+            cornerViews.forEach { try { wm.removeViewImmediate(it) } catch (_: Throwable) {} }
+            cornerViews.clear()
+        } catch (_: Throwable) {}
     }
 
     private fun triggerBackgroundShazamToggle() {
@@ -244,7 +248,7 @@ class AssistantAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun triggerBackgroundScreenExplain() {
+    fun triggerBackgroundScreenExplain(userQuestion: String = "") {
         bgScreenJob?.cancel()
         android.widget.Toast.makeText(this, "👁️ בודק מה על המסך...", android.widget.Toast.LENGTH_SHORT).show()
         bgScreenJob = serviceBgScope.launch {
@@ -259,12 +263,13 @@ class AssistantAccessibilityService : AccessibilityService() {
                     }
                     return@launch
                 }
+                val qHint = if (userQuestion.isNotBlank()) "המשתמש שאל: '$userQuestion'. ענה ישירות על השאלה לפי מה שרואים על המסך, " else ""
                 val parts = JSONArray()
                 if (!b64.isNullOrBlank()) {
-                    parts.put(JSONObject().put("text", "הסבר בקצרה ובעברית טבעית (2-3 משפטים, בלי כוכביות או סימני עיצוב) מה המשתמש רואה כרגע על המסך, ומה המידע או הפעולה המרכזית שם."))
+                    parts.put(JSONObject().put("text", "${qHint}הסבר בקצרה ובעברית טבעית (2-3 משפטים, בלי כוכביות או סימני עיצוב) מה המשתמש רואה כרגע על המסך, ומה המידע או הפעולה המרכזית שם."))
                     parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64)))
                 } else {
-                    parts.put(JSONObject().put("text", "הסבר בקצרה ובעברית טבעית (2-3 משפטים) מה מופיע כרגע על המסך לפי הטקסט הבא: ${txt.take(2500)}"))
+                    parts.put(JSONObject().put("text", "${qHint}הסבר בקצרה ובעברית טבעית (2-3 משפטים) מה מופיע כרגע על המסך לפי הטקסט הבא: ${txt.take(2500)}"))
                 }
                 val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
                 val res = com.aiassistant.device.agent.GeminiApiClient().generateContent(

@@ -188,41 +188,7 @@ fun AppsScreen(
                 }
             }
 
-            // 1. Internal Zero-Ad Music Player Card
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(8.dp))
-                        Text("נגן מוזיקה פנימי (ללא פרסומות)", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(musicStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = { musicStatus = InternalMusicPlayer.playShuffle(context) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Shuffle, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("ערבוב")
-                        }
-                        FilledTonalButton(onClick = { musicStatus = InternalMusicPlayer.next(context) }) {
-                            Icon(Icons.Default.SkipNext, contentDescription = "הבא")
-                        }
-                        FilledTonalButton(onClick = { musicStatus = InternalMusicPlayer.pause(context) }) {
-                            Icon(Icons.Default.Pause, contentDescription = "השהה")
-                        }
-                        FilledTonalButton(onClick = { onOpenMusicPlayer() }) {
-                            Text("פתח נגן")
-                        }
-                    }
-                }
-            }
-
-            // 3. Built-in & External Specialist App Tiles
+            // 3. Built-in Specialist App Tiles
             Text("אפליקציות וכלים", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 AppTileCard("מנהל קבצים", "קטגוריות ואחסון", Icons.Default.Folder, Modifier.weight(1f)) {
@@ -231,30 +197,6 @@ fun AppsScreen(
                 AppTileCard("מפות ותחבורה 3D", "וייז + אוטובוסים", Icons.Default.LocationOn, Modifier.weight(1f)) {
                     onOpenMapsHub()
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AppTileCard("רדאר מצלמה (AR)", "תרגום/כשרות/זיהוי", Icons.Default.Search, Modifier.weight(1f)) {
-                    arCameraLauncher.launch(null)
-                }
-                AppTileCard("תסתכל רגע", "ניתוח מסך בלחיצה", Icons.Default.Visibility, Modifier.weight(1f)) {
-                    viewModel.sendMessage("תסתכל רגע על המסך שלי (capture_screen_visual / read_screen) ונתח או סכם בקצרה.")
-                    onNavigateToChat()
-                }
-            }
-            if (arVisionResult.isNotBlank()) {
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Text(arVisionResult, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AppTileCard("שירים חדשים", "מוזיקה↔יוטיוב", Icons.Default.MusicNote, Modifier.weight(1f)) {
-                    viewModel.sendMessage("בדוק שירים חדשים")
-                    onNavigateToChat()
-                }
-                Spacer(Modifier.weight(1f))
             }
         }
     }
