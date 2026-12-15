@@ -420,7 +420,7 @@ fun ChatScreen(viewModel: AssistantViewModel, modifier: Modifier = Modifier) {
             },
             actions = {
                 Text(
-                    "v87",
+                    "v88",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(end = 12.dp)

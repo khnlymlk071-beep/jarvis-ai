@@ -1732,7 +1732,7 @@ private suspend fun calculateSmartRoute(
 
             if (isWalking) {
                 val stepsText = buildString {
-                    appendLine("הליכה • הגעה ${sdf.format(etaCal.time)} • $durMin דק' ($distKm ק"מ)")
+                    appendLine("הליכה • הגעה ${sdf.format(etaCal.time)} • $durMin דק' ($distKm ק״מ)")
                     appendLine("מרחק הליכה: $distKm קילומטר | זמן משוער: $durLabel")
                     appendLine()
                     val legs = route.optJSONArray("legs")
