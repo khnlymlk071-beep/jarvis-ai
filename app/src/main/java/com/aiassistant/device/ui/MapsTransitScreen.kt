@@ -147,6 +147,8 @@ fun MapsTransitScreen(
     var myLon by remember { mutableStateOf(35.2137) }
     var userLat by remember { mutableStateOf(31.7683) }
     var userLon by remember { mutableStateOf(35.2137) }
+    var userBearing by remember { mutableStateOf(0f) }
+    var followUser by remember { mutableStateOf(true) }
     var destPin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var routePolyline by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
     var mapZoom by remember { mutableIntStateOf(18) }
@@ -208,14 +210,61 @@ fun MapsTransitScreen(
     fun applyBestLocation(loc: android.location.Location) {
         speedKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).toInt().coerceAtLeast(0) else 0
         val curAcc = gpsAccuracyMeters
-        if (curAcc == null || loc.accuracy <= curAcc + 15f || loc.provider == LocationManager.GPS_PROVIDER) {
-            myLat = loc.latitude
-            myLon = loc.longitude
+        if (curAcc == null || loc.accuracy <= curAcc + 25f || loc.provider == LocationManager.GPS_PROVIDER || (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && loc.provider == LocationManager.FUSED_PROVIDER)) {
+            if (loc.hasBearing() && loc.speed > 0.6f) {
+                userBearing = loc.bearing
+            } else {
+                val distRes = FloatArray(2)
+                android.location.Location.distanceBetween(userLat, userLon, loc.latitude, loc.longitude, distRes)
+                if (distRes[0] >= 2.5f) userBearing = (distRes[1] + 360f) % 360f
+            }
             userLat = loc.latitude
             userLon = loc.longitude
+            if (followUser) {
+                myLat = loc.latitude
+                myLon = loc.longitude
+            }
             gpsAccuracyMeters = loc.accuracy.toInt()
             val provLabel = if (loc.provider == LocationManager.GPS_PROVIDER) "GPS" else "רשת"
             locationSourceLabel = "📡 $provLabel (${loc.accuracy.toInt()}מ')"
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val continuousListener = object : android.location.LocationListener {
+            override fun onLocationChanged(loc: android.location.Location) {
+                hasGpsLock = true
+                applyBestLocation(loc)
+            }
+        }
+        try {
+            val fineOk = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_FINE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val coarseOk = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (fineOk || coarseOk) {
+                val providers = buildList {
+                    add(LocationManager.GPS_PROVIDER)
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        add(LocationManager.FUSED_PROVIDER)
+                    }
+                    add(LocationManager.NETWORK_PROVIDER)
+                }
+                for (p in providers) {
+                    if (try { lm.isProviderEnabled(p) } catch (_: Throwable) { false }) {
+                        try {
+                            lm.requestLocationUpdates(p, 800L, 1f, continuousListener, android.os.Looper.getMainLooper())
+                        } catch (_: Throwable) {}
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        onDispose {
+            try { lm.removeUpdates(continuousListener) } catch (_: Throwable) {}
         }
     }
 
@@ -371,21 +420,22 @@ fun MapsTransitScreen(
         var lastRecalcMs = 0L
         var lastRecalcLat = 0.0
         var lastRecalcLon = 0.0
-        while (isLiveNav || (destPin != null && innerTab == 0 && routePolyline.isNotEmpty())) {
-            refreshLocation()
-            if (isLiveNav) {
+        while (isLiveNav || (destPin != null && (innerTab == 0 || innerTab == 1) && routePolyline.isNotEmpty())) {
+            if (isLiveNav && followUser) {
                 myLat = userLat
                 myLon = userLon
-                is3dMode = true
             }
             val dp = destPin
+            val isWalk = (innerTab == 1)
             val now = System.currentTimeMillis()
             val movedMeters = if (lastRecalcLat != 0.0) {
                 val r = FloatArray(1)
                 android.location.Location.distanceBetween(lastRecalcLat, lastRecalcLon, userLat, userLon, r)
                 r[0]
             } else 999f
-            if (dp != null && innerTab == 0 && (now - lastRecalcMs >= 25_000L || movedMeters >= 120f)) {
+            val timeThreshold = if (isWalk) 15_000L else 25_000L
+            val distThreshold = if (isWalk) 35f else 120f
+            if (dp != null && (innerTab == 0 || innerTab == 1) && (now - lastRecalcMs >= timeThreshold || movedMeters >= distThreshold)) {
                 lastRecalcMs = now
                 lastRecalcLat = userLat
                 lastRecalcLon = userLon
@@ -396,16 +446,16 @@ fun MapsTransitScreen(
                         originQuery = "המיקום שלי",
                         destQuery = "${dp.first},${dp.second}",
                         desiredArrival = arrivalTimeText,
-                        isWalking = false
+                        isWalking = isWalk
                     )
                 }
                 if (updated.polyline.size >= 2) {
-                    routeResult = updated.summary
+                    if (isWalk) walkResult = updated.summary else routeResult = updated.summary
                     routePolyline = updated.polyline
                     if (updated.steps.isNotEmpty()) navSteps = updated.steps
                 }
             }
-            kotlinx.coroutines.delay(3000L)
+            kotlinx.coroutines.delay(1500L)
         }
     }
 
@@ -421,9 +471,11 @@ fun MapsTransitScreen(
                 },
                 actions = {
                     IconButton(onClick = {
+                        followUser = true
                         refreshLocation()
                         myLat = userLat
                         myLon = userLon
+                        mapZoom = 18
                     }) {
                         Icon(Icons.Default.MyLocation, contentDescription = "מרכז למיקום שלי")
                     }
@@ -438,19 +490,56 @@ fun MapsTransitScreen(
                 centerLon = myLon,
                 userLat = userLat,
                 userLon = userLon,
+                userBearing = userBearing,
                 zoom = mapZoom,
                 destPin = destPin,
                 routePoints = routePolyline,
                 liveNavBanner = navSteps.firstOrNull() ?: if (isLiveNav) "ניווט חי פעיל — עקוב אחר המסלול" else null,
-                navEtaSummary = if (innerTab == 0 && routePolyline.isNotEmpty()) routeResult.lines().firstOrNull().orEmpty() else "",
+                navEtaSummary = when {
+                    innerTab == 0 && routePolyline.isNotEmpty() -> routeResult.lines().firstOrNull().orEmpty()
+                    innerTab == 1 && routePolyline.isNotEmpty() -> walkResult.lines().firstOrNull().orEmpty()
+                    else -> ""
+                },
                 is3dMode = is3dMode,
                 isCarWazeTab = (innerTab == 0),
                 isWalkingMode = (innerTab == 1 || innerTab == 2),
                 isSatellite = isSatellite,
                 speedKmh = speedKmh,
+                followUser = followUser,
+                hasRoute = routePolyline.size >= 2,
                 onToggle3d = { is3dMode = !is3dMode },
                 onToggleSatellite = { isSatellite = !isSatellite },
+                onRecenter = {
+                    followUser = true
+                    myLat = userLat
+                    myLon = userLon
+                    mapZoom = 18
+                },
+                onFitRoute = {
+                    if (routePolyline.size >= 2) {
+                        followUser = false
+                        val minLat = routePolyline.minOf { it.first }
+                        val maxLat = routePolyline.maxOf { it.first }
+                        val minLon = routePolyline.minOf { it.second }
+                        val maxLon = routePolyline.maxOf { it.second }
+                        myLat = (minLat + maxLat) / 2.0
+                        myLon = (minLon + maxLon) / 2.0
+                        val span = kotlin.math.max(maxLat - minLat, maxLon - minLon)
+                        mapZoom = when {
+                            span > 1.2 -> 9
+                            span > 0.6 -> 10
+                            span > 0.28 -> 11
+                            span > 0.14 -> 12
+                            span > 0.07 -> 13
+                            span > 0.035 -> 14
+                            span > 0.015 -> 15
+                            span > 0.007 -> 16
+                            else -> 17
+                        }
+                    }
+                },
                 onPan = { dLat, dLon ->
+                    followUser = false
                     myLat = (myLat + dLat).coerceIn(-85.0, 85.0)
                     myLon = ((myLon + dLon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
                 },
@@ -600,8 +689,10 @@ fun MapsTransitScreen(
                                                         if (res.polyline.isNotEmpty()) is3dMode = true
                                                         if (res.start != null && res.end != null) {
                                                             destPin = res.end
-                                                            myLat = res.start.first
-                                                            myLon = res.start.second
+                                                            followUser = true
+                                                            isLiveNav = true
+                                                            myLat = userLat
+                                                            myLon = userLon
                                                         }
                                                         isLiveNav = true
                                                         isMapSheetOpen = false
@@ -1090,6 +1181,7 @@ private fun NativeComposeMap(
     centerLon: Double,
     userLat: Double,
     userLon: Double,
+    userBearing: Float = 0f,
     zoom: Int,
     destPin: Pair<Double, Double>?,
     routePoints: List<Pair<Double, Double>>,
@@ -1100,8 +1192,12 @@ private fun NativeComposeMap(
     isWalkingMode: Boolean = false,
     isSatellite: Boolean,
     speedKmh: Int = 0,
+    followUser: Boolean = true,
+    hasRoute: Boolean = false,
     onToggle3d: () -> Unit,
     onToggleSatellite: () -> Unit,
+    onRecenter: () -> Unit = {},
+    onFitRoute: () -> Unit = {},
     onPan: (Double, Double) -> Unit,
     onZoomChange: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -1322,7 +1418,7 @@ private fun NativeComposeMap(
             val ux = (lon2x(userLon, zoom) * tileSize + ox).toFloat()
             val uy = (lat2y(userLat, zoom) * tileSize + oy).toFloat()
             drawCircle(cyan.copy(alpha = (1f - radarPulse) * 0.7f), radius = 14f + 30f * radarPulse, center = Offset(ux, uy), style = Stroke(width = 3.5f))
-            if (!isWalkingMode && routePoints.isNotEmpty()) {
+            if (routePoints.isNotEmpty()) {
                 if (isTacticalWaze) {
                     drawCircle(tacGold.copy(alpha = 0.25f), radius = 26f, center = Offset(ux, uy))
                 }
@@ -1333,8 +1429,12 @@ private fun NativeComposeMap(
                     lineTo(ux - 16f, uy + 14f)
                     close()
                 }
-                drawPath(arrow, if (isTacticalWaze) tacGold else Color(0xFF00E5FF))
-                drawPath(arrow, if (isTacticalWaze) Color(0xFFFFF8E1) else Color.White, style = Stroke(width = 3f))
+                androidx.compose.ui.graphics.drawscope.withTransform({
+                    rotate(degrees = userBearing, pivot = Offset(ux, uy))
+                }) {
+                    drawPath(arrow, if (isTacticalWaze) tacGold else Color(0xFF00E5FF))
+                    drawPath(arrow, if (isTacticalWaze) Color(0xFFFFF8E1) else Color.White, style = Stroke(width = 3f))
+                }
             }
             if (isTacticalWaze) {
                 val bLen = 22f
@@ -1413,7 +1513,7 @@ private fun NativeComposeMap(
             }
         }
 
-        if (isTacticalWaze && navEtaSummary.isNotBlank()) {
+        if (navEtaSummary.isNotBlank()) {
             androidx.compose.material3.Surface(
                 color = Color(0xEB10141A),
                 shape = RoundedCornerShape(10.dp),
@@ -1447,11 +1547,25 @@ private fun NativeComposeMap(
             )
         }
 
-        // Bottom-start 3D / Satellite / zoom controls
+        // Bottom-start 3D / Satellite / Recenter / Route Overview / zoom controls
         Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 126.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            if (!followUser) {
+                FilledTonalButton(
+                    onClick = onRecenter,
+                    modifier = Modifier.height(30.dp).width(68.dp),
+                    contentPadding = PaddingValues(0.dp)
+                ) { Text("מרכז עליי", style = MaterialTheme.typography.labelSmall) }
+            }
+            if (hasRoute) {
+                FilledTonalButton(
+                    onClick = onFitRoute,
+                    modifier = Modifier.height(30.dp).width(68.dp),
+                    contentPadding = PaddingValues(0.dp)
+                ) { Text("כל המסלול", style = MaterialTheme.typography.labelSmall) }
+            }
             FilledTonalButton(
                 onClick = onToggleSatellite,
                 modifier = Modifier.height(30.dp).width(54.dp),
@@ -1618,8 +1732,8 @@ private suspend fun calculateSmartRoute(
 
             if (isWalking) {
                 val stepsText = buildString {
+                    appendLine("הליכה • הגעה ${sdf.format(etaCal.time)} • $durMin דק' ($distKm ק"מ)")
                     appendLine("מרחק הליכה: $distKm קילומטר | זמן משוער: $durLabel")
-                    appendLine("הגעה משוערת: ${sdf.format(etaCal.time)}")
                     appendLine()
                     val legs = route.optJSONArray("legs")
                     val steps = legs?.optJSONObject(0)?.optJSONArray("steps")
@@ -1670,7 +1784,8 @@ private suspend fun calculateSmartRoute(
 }
 
 private fun fetchBusLineDirections(lineInput: String): List<BusDirectionOption> {
-    val tokens = lineInput.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val rawClean = lineInput.trim().replace(Regex("^(?:קו|קווים|bus|line)\\s+", RegexOption.IGNORE_CASE), "").trim()
+    val tokens = rawClean.split(Regex("\\s+")).filter { it.isNotBlank() }
     val cleanLine = tokens.firstOrNull().orEmpty()
     if (cleanLine.isBlank()) return emptyList()
     val filterWords = tokens.drop(1)
@@ -1679,9 +1794,9 @@ private fun fetchBusLineDirections(lineInput: String): List<BusDirectionOption> 
     val fromDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
     val encLine = URLEncoder.encode(cleanLine, "UTF-8")
     val urls = listOf(
-        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=$encLine&date_from=$today&date_to=$today&order_by=id%20desc&limit=100",
-        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=$encLine&date_from=$fromDate&order_by=date%20desc&limit=100",
-        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=$encLine&order_by=id%20desc&limit=100"
+        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=$encLine&date_from=$today&date_to=$today&order_by=id%20desc&limit=200",
+        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=$encLine&date_from=$fromDate&order_by=date%20desc&limit=200",
+        "https://open-bus-stride-api.hasadna.org.il/gtfs_routes/list?route_short_name=$encLine&order_by=id%20desc&limit=200"
     )
     for (url in urls) {
         try {
@@ -1692,7 +1807,10 @@ private fun fetchBusLineDirections(lineInput: String): List<BusDirectionOption> 
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val rid = o.optLong("id", -1L)
-                val longName = o.optString("route_long_name", "").trim()
+                val shortName = o.optString("route_short_name", "").trim()
+                if (shortName.isNotBlank() && shortName != cleanLine) continue
+                val rawLongName = o.optString("route_long_name", "").trim()
+                val longName = rawLongName.replace(Regex("-#?\\d+$"), "").trim()
                 val dir = o.optString("route_direction", "").trim()
                 val agency = o.optString("agency_name", "").trim()
                 val lineRef = o.optString("line_ref", "").trim()
@@ -1700,7 +1818,7 @@ private fun fetchBusLineDirections(lineInput: String): List<BusDirectionOption> 
                 if (rid > 0 && longName.isNotBlank()) {
                     val key = "$longName|$dir|$agency"
                     if (!seen.containsKey(key)) {
-                        seen[key] = BusDirectionOption(rid, longName.replace("<->", "←"), agency, lineRef, routeDate)
+                        seen[key] = BusDirectionOption(rid, "קו $cleanLine: " + longName.replace("<->", " ← "), agency, lineRef, routeDate)
                     }
                 }
             }
@@ -1713,7 +1831,7 @@ private fun fetchBusLineDirections(lineInput: String): List<BusDirectionOption> 
                         }
                     }
                 } else all
-                return sorted.take(10)
+                return sorted.take(16)
             }
         } catch (_: Throwable) {}
     }
@@ -1858,7 +1976,7 @@ private fun fetchNearestStopAndNext3Buses(
     option: BusDirectionOption
 ): Pair<String, Pair<Double, Double>?> {
     return try {
-        val cleanLine = line.trim().split(Regex("\\s+")).firstOrNull().orEmpty().ifBlank { line.trim() }
+        val cleanLine = line.trim().replace(Regex("^(?:קו|קווים|bus|line)\\s+", RegexOption.IGNORE_CASE), "").split(Regex("\\s+")).firstOrNull().orEmpty().ifBlank { line.trim() }
         // 1. Fetch rides for this routeId (ordered by start_time asc so we get the full day's timetable)
         val ridesUrls = listOf(
             "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20asc&limit=120",
@@ -2017,9 +2135,28 @@ private fun fetchClosestStopsForLineDirection(
     option: BusDirectionOption
 ): List<BusStopCandidate> {
     return try {
+        data class StopGeo(val lat: Double, val lon: Double, val code: String, val name: String)
+        val nearbyGeoMap = HashMap<Long, StopGeo>()
+        try {
+            val nearUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${lat - 0.045}&lat__less=${lat + 0.045}&lon__greater=${lon - 0.045}&lon__less=${lon + 0.045}&limit=300"
+            val nearBody = busHttpClient.newCall(Request.Builder().url(nearUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            if (nearBody.trim().startsWith("[")) {
+                val nArr = JSONArray(nearBody)
+                for (i in 0 until nArr.length()) {
+                    val o = nArr.getJSONObject(i)
+                    val id = o.optLong("id", -1L)
+                    val stLat = o.optDouble("lat", Double.NaN)
+                    val stLon = o.optDouble("lon", Double.NaN)
+                    if (id > 0 && !stLat.isNaN() && !stLon.isNaN()) {
+                        nearbyGeoMap[id] = StopGeo(stLat, stLon, o.optString("code", "").trim(), o.optString("name", "תחנה").trim())
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+
         val ridesUrls = listOf(
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20asc&limit=20",
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=20"
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20asc&limit=25",
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=25"
         )
         var ridesArr = JSONArray()
         for (ru in ridesUrls) {
@@ -2032,7 +2169,7 @@ private fun fetchClosestStopsForLineDirection(
             }
         }
         val stops = mutableListOf<BusStopCandidate>()
-        for (rIdx in 0 until minOf(3, ridesArr.length())) {
+        for (rIdx in 0 until minOf(5, ridesArr.length())) {
             val sampleRide = ridesArr.getJSONObject(rIdx)
             val sampleRideId = sampleRide.optLong("id", -1L)
             val sampleStartMins = parseIsoTimeMinutes(sampleRide.optString("start_time", "")) ?: 0
@@ -2042,23 +2179,51 @@ private fun fetchClosestStopsForLineDirection(
                 busHttpClient.newCall(Request.Builder().url(rsUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
             } catch (_: Throwable) { "" }
             val rsArr = if (rsBody.trim().startsWith("[")) JSONArray(rsBody) else JSONArray()
+            val missingIds = mutableListOf<Triple<Long, Int, String>>()
             for (i in 0 until rsArr.length()) {
                 val st = rsArr.getJSONObject(i)
                 val sId = st.optLong("gtfs_stop_id", -1L)
-                val sLat = st.optDouble("gtfs_stop__lat", Double.NaN)
-                val sLon = st.optDouble("gtfs_stop__lon", Double.NaN)
-                val sCode = st.optString("gtfs_stop__code", "").trim()
-                val sName = st.optString("gtfs_stop__name", "תחנה").trim()
-                if (sId > 0 && !sLat.isNaN() && !sLon.isNaN()) {
-                    val d = haversineMeters(lat, lon, sLat, sLon)
-                    var offset = 0
-                    val stArrMins = parseIsoTimeMinutes(st.optString("arrival_time", ""))
-                    if (stArrMins != null && sampleStartMins > 0) {
-                        var diff = stArrMins - sampleStartMins
-                        if (diff < 0) diff += 1440
-                        if (diff in 0..240) offset = diff
+                if (sId <= 0) continue
+                var sLat = st.optDouble("gtfs_stop__lat", Double.NaN)
+                var sLon = st.optDouble("gtfs_stop__lon", Double.NaN)
+                var sCode = st.optString("gtfs_stop__code", "").trim()
+                var sName = st.optString("gtfs_stop__name", "").trim()
+                if (sLat.isNaN() || sLon.isNaN()) {
+                    nearbyGeoMap[sId]?.let { g ->
+                        sLat = g.lat
+                        sLon = g.lon
+                        if (sCode.isBlank()) sCode = g.code
+                        if (sName.isBlank()) sName = g.name
                     }
-                    stops.add(BusStopCandidate(sId, sCode, sName, sLat, sLon, d, offset))
+                }
+                var offset = 0
+                val stArrMins = parseIsoTimeMinutes(st.optString("arrival_time", ""))
+                if (stArrMins != null && sampleStartMins > 0) {
+                    var diff = stArrMins - sampleStartMins
+                    if (diff < 0) diff += 1440
+                    if (diff in 0..240) offset = diff
+                }
+                if (!sLat.isNaN() && !sLon.isNaN()) {
+                    val d = haversineMeters(lat, lon, sLat, sLon)
+                    stops.add(BusStopCandidate(sId, sCode, sName.ifBlank { "תחנה" }, sLat, sLon, d, offset))
+                } else {
+                    missingIds.add(Triple(sId, offset, sName))
+                }
+            }
+            if (stops.isEmpty() && missingIds.isNotEmpty()) {
+                for ((sId, offset, _) in missingIds.take(12)) {
+                    try {
+                        val sBody = busHttpClient.newCall(Request.Builder().url("https://open-bus-stride-api.hasadna.org.il/gtfs_stops/get?id=$sId").build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+                        if (sBody.trim().startsWith("{")) {
+                            val so = JSONObject(sBody)
+                            val sLat = so.optDouble("lat", Double.NaN)
+                            val sLon = so.optDouble("lon", Double.NaN)
+                            if (!sLat.isNaN() && !sLon.isNaN()) {
+                                val d = haversineMeters(lat, lon, sLat, sLon)
+                                stops.add(BusStopCandidate(sId, so.optString("code", "").trim(), so.optString("name", "תחנה").trim(), sLat, sLon, d, offset))
+                            }
+                        }
+                    } catch (_: Throwable) {}
                 }
             }
             if (stops.isNotEmpty()) break

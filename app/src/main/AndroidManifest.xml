@@ -99,11 +99,6 @@
             android:name=".service.JarvisOverlayService"
             android:exported="false" />
 
-        <service
-            android:name=".service.ShazamPlaybackCaptureService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-
         <receiver android:name=".tools.MusicNotificationReceiver" android:exported="true">
             <intent-filter android:priority="2147483647">
                 <action android:name="android.intent.action.MEDIA_BUTTON" />

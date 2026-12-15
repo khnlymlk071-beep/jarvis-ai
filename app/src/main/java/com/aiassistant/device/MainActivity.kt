@@ -38,7 +38,6 @@ import com.aiassistant.device.ui.FileManagerScreen
 import com.aiassistant.device.ui.GodsEyeScreen
 import com.aiassistant.device.ui.MapsTransitScreen
 import com.aiassistant.device.ui.MusicPlayerScreen
-import com.aiassistant.device.ui.ShazamScreen
 import com.aiassistant.device.ui.AssistantViewModel
 import com.aiassistant.device.ui.ChatScreen
 import com.aiassistant.device.ui.PermissionsScreen
@@ -107,9 +106,17 @@ class MainActivity : ComponentActivity() {
         if (openTab >= 0) {
             viewModel.requestedTab.value = openTab
         }
-        if (intent?.getBooleanExtra("shazam_auto_start", false) == true) {
-            viewModel.shazamAutoStart.value = true
+        when (intent?.getStringExtra("jarvis_action")) {
+            "ar_radar" -> {
+                viewModel.requestedTab.value = 1
+                viewModel.requestedArRadar.value = true
+            }
+            "look_screen" -> {
+                viewModel.requestedTab.value = 0
+                viewModel.analyzePendingCornerScreen()
+            }
         }
+
     }
 }
 
@@ -182,12 +189,6 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
                     label = { Text("אפליקציות") }
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 8,
-                    onClick = { selectedTab = 8 },
-                    icon = { Icon(Icons.Default.GraphicEq, contentDescription = "שזם") },
-                    label = { Text("שזם") }
-                )
-                NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.Security, contentDescription = "הרשאות") },
@@ -220,7 +221,6 @@ fun AssistantRoot(viewModel: AssistantViewModel) {
             5 -> FileManagerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
             6 -> MusicPlayerScreen(onBack = { selectedTab = 1 }, modifier = modifier)
             7 -> MapsTransitScreen(viewModel = viewModel, onBack = { selectedTab = 1 }, modifier = modifier)
-            8 -> ShazamScreen(viewModel = viewModel, modifier = modifier)
         }
     }
 }

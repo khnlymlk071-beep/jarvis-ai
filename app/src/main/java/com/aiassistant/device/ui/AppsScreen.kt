@@ -78,6 +78,7 @@ fun AppsScreen(
     var chatStatus by remember { mutableStateOf("") }
     var arVisionResult by remember { mutableStateOf("") }
     val appScope = rememberCoroutineScope()
+    val reqArRadar by viewModel.requestedArRadar.collectAsState()
     val arCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
         if (bmp != null) {
             arVisionResult = "סורק פריים במצלמה חיה..."
@@ -91,6 +92,12 @@ fun AppsScreen(
                     viewModel.voiceManager.speak(analysis.take(220), instantLocal = true)
                 }
             }
+        }
+    }
+    LaunchedEffect(reqArRadar) {
+        if (reqArRadar) {
+            viewModel.requestedArRadar.value = false
+            arCameraLauncher.launch(null)
         }
     }
     val recentNotifs = remember {
@@ -216,27 +223,11 @@ fun AppsScreen(
             // 3. Built-in & External Specialist App Tiles
             Text("אפליקציות וכלים", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AppTileCard("גוגל החיצוני", "חיפוש מסך מלא", Icons.Default.Search, Modifier.weight(1f)) {
-                    viewModel.sendMessage("פתח גוגל")
-                }
                 AppTileCard("מנהל קבצים", "קטגוריות ואחסון", Icons.Default.Folder, Modifier.weight(1f)) {
                     onOpenFileManager()
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 AppTileCard("מפות ותחבורה 3D", "וייז + אוטובוסים", Icons.Default.LocationOn, Modifier.weight(1f)) {
                     onOpenMapsHub()
-                }
-                AppTileCard("יוטיוב", "מסך מלא", Icons.Default.SmartDisplay, Modifier.weight(1f)) {
-                    viewModel.sendMessage("פתח יוטיוב")
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AppTileCard("טיקטוק", "מסך מלא", Icons.Default.VideoLibrary, Modifier.weight(1f)) {
-                    viewModel.sendMessage("פתח טיקטוק")
-                }
-                AppTileCard("Play Store", "חנות", Icons.Default.Shop, Modifier.weight(1f)) {
-                    viewModel.sendMessage("פתח Google Play")
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -261,9 +252,7 @@ fun AppsScreen(
                     viewModel.sendMessage("בדוק שירים חדשים")
                     onNavigateToChat()
                 }
-                AppTileCard("הגדרות טלפון", "מערכת", Icons.Default.Settings, Modifier.weight(1f)) {
-                    viewModel.sendMessage("פתח הגדרות")
-                }
+                Spacer(Modifier.weight(1f))
             }
         }
     }

@@ -57,7 +57,6 @@ class AssistantAccessibilityService : AccessibilityService() {
                 val searchTool = JSONArray().put(JSONObject().put("google_search", JSONObject()))
                 val botPlaying = com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow
 
-                // 1. Check if bot's own music is playing (NEVER interrupt or touch mic!)
                 var knownTitle = ""
                 if (botPlaying) {
                     val t = com.aiassistant.device.tools.InternalMusicPlayer.currentTrackTitle
@@ -65,7 +64,6 @@ class AssistantAccessibilityService : AccessibilityService() {
                     knownTitle = listOf(t, a).filter { it.isNotBlank() && it != "אין שיר מתנגן" }.joinToString(" - ")
                 }
 
-                // 2. Check active external MediaSession (TikTok / YouTube / Spotify) without touching mic
                 if (knownTitle.isBlank()) {
                     try {
                         val msm = getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
@@ -96,7 +94,6 @@ class AssistantAccessibilityService : AccessibilityService() {
                     song = Regex("SONG:\\s*(.+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { knownTitle }
                     ytUrl = Regex("YT_URL:\\s*(https?://\\S+)").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
                 } else {
-                    // 3. Record 6s from Mic in background (only when bot music is NOT playing)
                     if (androidx.core.content.ContextCompat.checkSelfPermission(this@AssistantAccessibilityService, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                             android.widget.Toast.makeText(this@AssistantAccessibilityService, "חסרה הרשאת מיקרופון לשזם", android.widget.Toast.LENGTH_SHORT).show()
@@ -195,21 +192,121 @@ class AssistantAccessibilityService : AccessibilityService() {
         }
     }
 
-    @android.annotation.SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
-    private fun setupCornerMusicGestures() {
+    private var bgScreenJob: kotlinx.coroutines.Job? = null
+    private var bgBannerView: android.view.View? = null
+
+    private fun showOutsideExplainBanner(text: String) {
         try {
             val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
-            cornerViews.forEach { try { wm.removeViewImmediate(it) } catch (_: Throwable) {} }
-            cornerViews.clear()
-            val sizePx = (48 * resources.displayMetrics.density).toInt().coerceAtLeast(80)
+            bgBannerView?.let { try { wm.removeViewImmediate(it) } catch (_: Throwable) {} }
+            val density = resources.displayMetrics.density
+            val pad = (14 * density).toInt()
+            val tv = android.widget.TextView(this).apply {
+                this.text = text
+                setTextColor(android.graphics.Color.WHITE)
+                textSize = 14f
+                setPadding(pad, pad, pad, pad)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xEB101828.toInt())
+                    cornerRadius = 16 * density
+                    setStroke((1 * density).toInt(), 0xFF38BDF8.toInt())
+                }
+                setOnClickListener {
+                    try { wm.removeViewImmediate(this) } catch (_: Throwable) {}
+                    if (bgBannerView === this) bgBannerView = null
+                }
+            }
             val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
                 android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
             } else {
                 @Suppress("DEPRECATION")
                 android.view.WindowManager.LayoutParams.TYPE_SYSTEM_ALERT
             }
-            listOf(true to (android.view.Gravity.TOP or android.view.Gravity.LEFT),
-                   false to (android.view.Gravity.TOP or android.view.Gravity.RIGHT)).forEach { (isLeft, grav) ->
+            val lp = android.view.WindowManager.LayoutParams(
+                android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                android.graphics.PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+                y = (42 * density).toInt()
+            }
+            wm.addView(tv, lp)
+            bgBannerView = tv
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try { wm.removeViewImmediate(tv) } catch (_: Throwable) {}
+                if (bgBannerView === tv) bgBannerView = null
+            }, 11000L)
+        } catch (_: Throwable) {
+            android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun triggerBackgroundScreenExplain() {
+        bgScreenJob?.cancel()
+        android.widget.Toast.makeText(this, "👁️ בודק מה על המסך...", android.widget.Toast.LENGTH_SHORT).show()
+        bgScreenJob = serviceBgScope.launch {
+            try {
+                val b64 = try { captureScreenVisualBase64() } catch (_: Throwable) { null }
+                val txt = try { readScreen().toString() } catch (_: Throwable) { "" }
+                val prefs = com.aiassistant.device.data.PreferencesManager(this@AssistantAccessibilityService)
+                val key = prefs.getPrimaryApiKey()
+                if (key.isBlank()) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        showOutsideExplainBanner("נדרש מפתח Gemini API בהגדרות")
+                    }
+                    return@launch
+                }
+                val parts = JSONArray()
+                if (!b64.isNullOrBlank()) {
+                    parts.put(JSONObject().put("text", "הסבר בקצרה ובעברית טבעית (2-3 משפטים, בלי כוכביות או סימני עיצוב) מה המשתמש רואה כרגע על המסך, ומה המידע או הפעולה המרכזית שם."))
+                    parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64)))
+                } else {
+                    parts.put(JSONObject().put("text", "הסבר בקצרה ובעברית טבעית (2-3 משפטים) מה מופיע כרגע על המסך לפי הטקסט הבא:
+${txt.take(2500)}"))
+                }
+                val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
+                val res = com.aiassistant.device.llm.GeminiApiClient().generateContent(
+                    apiKey = key,
+                    model = prefs.modelName.ifBlank { "gemini-2.5-flash" },
+                    systemInstruction = "אתה ג'ארוויס. הסבר בקצרה, בצורה ישירה וברורה בעברית מה מופיע על המסך.",
+                    contents = contents,
+                    tools = JSONArray(),
+                    disableThinking = true
+                )
+                val ans = res.getOrNull()?.text?.trim().orEmpty().ifBlank { "לא הצלחתי לנתח את המסך כרגע." }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    showOutsideExplainBanner("👁️ $ans")
+                }
+                if (bgVoiceMgr == null) bgVoiceMgr = com.aiassistant.device.voice.VoiceManager(this@AssistantAccessibilityService)
+                bgVoiceMgr?.speak(ans.take(260), instantLocal = true)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
+    private fun setupCornerMusicGestures() {
+        try {
+            val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+            cornerViews.forEach { try { wm.removeViewImmediate(it) } catch (_: Throwable) {} }
+            cornerViews.clear()
+            val density = resources.displayMetrics.density
+            val sizeW = (64 * density).toInt().coerceAtLeast(110)
+            val sizeH = (84 * density).toInt().coerceAtLeast(140)
+            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                android.view.WindowManager.LayoutParams.TYPE_SYSTEM_ALERT
+            }
+            listOf(
+                "tl" to (android.view.Gravity.TOP or android.view.Gravity.LEFT),
+                "tr" to (android.view.Gravity.TOP or android.view.Gravity.RIGHT),
+                "bl" to (android.view.Gravity.BOTTOM or android.view.Gravity.LEFT),
+                "br" to (android.view.Gravity.BOTTOM or android.view.Gravity.RIGHT)
+            ).forEach { (cornerId, grav) ->
                 val v = android.view.View(this).apply {
                     setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     var downX = 0f
@@ -221,48 +318,72 @@ class AssistantAccessibilityService : AccessibilityService() {
                                 downX = ev.rawX
                                 downY = ev.rawY
                                 fired = false
+                                return@setOnTouchListener true
                             }
                             android.view.MotionEvent.ACTION_MOVE, android.view.MotionEvent.ACTION_UP -> {
                                 if (!fired) {
                                     val dx = ev.rawX - downX
                                     val dy = ev.rawY - downY
-                                    val diagonalOk = if (isLeft) (dy > 70f && dx > 40f) else (dy > 70f && dx < -40f)
+                                    val gestureOk = when (cornerId) {
+                                        "tl" -> (dy > 55f && dx > 30f)
+                                        "tr" -> (dy > 55f && dx < -30f)
+                                        "bl" -> (dy < -40f)
+                                        "br" -> (dy < -40f)
+                                        else -> false
+                                    }
                                     val now = System.currentTimeMillis()
-                                    if (diagonalOk && now - lastCornerTriggerMs > 1200L) {
+                                    if (gestureOk && now - lastCornerTriggerMs > 1000L) {
                                         fired = true
                                         lastCornerTriggerMs = now
-                                        if (isLeft) {
-                                            triggerBackgroundShazamToggle()
-                                        } else {
-                                            val msg = if (!com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow) {
-                                                if (com.aiassistant.device.tools.InternalMusicPlayer.isActiveFlow.value) {
-                                                    com.aiassistant.device.tools.InternalMusicPlayer.resume(this@AssistantAccessibilityService)
-                                                } else {
+                                        when (cornerId) {
+                                            "tl" -> triggerBackgroundShazamToggle()
+                                            "tr" -> {
+                                                val msg = if (!com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow) {
                                                     com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(this@AssistantAccessibilityService)
+                                                    "🎵 המוזיקה הודלקה"
+                                                } else {
+                                                    com.aiassistant.device.tools.InternalMusicPlayer.stop(this@AssistantAccessibilityService)
+                                                    "⏹️ המוזיקה הופסקה"
                                                 }
-                                                "🎵 המוזיקה הודלקה"
-                                            } else {
-                                                com.aiassistant.device.tools.InternalMusicPlayer.pause(this@AssistantAccessibilityService)
-                                                "⏸️ המוזיקה כובתה"
+                                                android.widget.Toast.makeText(this@AssistantAccessibilityService, msg, android.widget.Toast.LENGTH_SHORT).show()
                                             }
-                                            android.widget.Toast.makeText(this@AssistantAccessibilityService, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                            "bl" -> {
+                                                val intent = android.content.Intent(this@AssistantAccessibilityService, com.aiassistant.device.MainActivity::class.java).apply {
+                                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                                    putExtra("open_tab", 1)
+                                                    putExtra("jarvis_action", "ar_radar")
+                                                }
+                                                startActivity(intent)
+                                            }
+                                            "br" -> triggerBackgroundScreenExplain()
                                         }
                                     }
                                 }
+                                return@setOnTouchListener true
                             }
                         }
                         false
                     }
                 }
                 val lp = android.view.WindowManager.LayoutParams(
-                    sizePx,
-                    sizePx,
+                    sizeW,
+                    sizeH,
                     overlayType,
                     android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                        android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     android.graphics.PixelFormat.TRANSLUCENT
                 ).apply {
                     gravity = grav
+                    x = 0
+                    y = 0
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && (cornerId == "bl" || cornerId == "br")) {
+                    v.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                        if (view.width > 0 && view.height > 0) {
+                            view.systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, view.width, view.height))
+                        }
+                    }
                 }
                 wm.addView(v, lp)
                 cornerViews.add(v)
@@ -1076,6 +1197,8 @@ class AssistantAccessibilityService : AccessibilityService() {
             private set
         @Volatile
         var lastUserActivityMs: Long = System.currentTimeMillis()
+        @Volatile var pendingCornerScreenB64: String? = null
+        @Volatile var pendingCornerScreenText: String? = null
         @Volatile
         private var lastAdCheckMs: Long = 0L
         val nodeCoordsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Float, Float>>()

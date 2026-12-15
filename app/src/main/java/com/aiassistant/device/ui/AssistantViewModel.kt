@@ -604,14 +604,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             if (prefs.autoSpeakResponses) voiceManager.speak(rep, instantLocal = true)
             return
         }
-        if (trimmed == "שזם" || trimmed.contains("זהה שיר") || trimmed.contains("איזה שיר") || trimmed.contains("מה זה השיר") || trimmed.contains("מה השיר הזה") || trimmed.contains("פתח שזם")) {
-            shazamAutoStart.value = true
-            requestedTab.value = 8
-            val szReply = "שזם מופעל — מאזין לשיר, אדוני."
-            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = szReply)
-            if (prefs.autoSpeakResponses) voiceManager.speak(szReply, instantLocal = true)
-            return
-        }
         val godsEyeMatch = Regex("^(?:פתח |הפעל |תפעיל )?עין אלוהים(?: על |: | )?(.*)$").find(trimmed)
         if (godsEyeMatch != null) {
             val geTarget = godsEyeMatch.groupValues[1].trim()
@@ -2331,7 +2323,37 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     val requestedTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+    val requestedArRadar = kotlinx.coroutines.flow.MutableStateFlow(false)
     val requestedMapSubTab = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+
+    fun analyzePendingCornerScreen() {
+        val b64 = com.aiassistant.device.service.AssistantAccessibilityService.pendingCornerScreenB64
+        val txt = com.aiassistant.device.service.AssistantAccessibilityService.pendingCornerScreenText.orEmpty()
+        com.aiassistant.device.service.AssistantAccessibilityService.pendingCornerScreenB64 = null
+        com.aiassistant.device.service.AssistantAccessibilityService.pendingCornerScreenText = null
+        if (b64.isNullOrBlank()) {
+            val prompt = if (txt.isNotBlank()) {
+                "נתח וסכם בקצרה מה מופיע כרגע על המסך שלי לפי המידע הבא:
+${txt.take(2500)}"
+            } else {
+                "תסתכל רגע על המסך שלי (capture_screen_visual / read_screen) ונתח או סכם בקצרה."
+            }
+            sendMessage(prompt)
+            return
+        }
+        _messages.value = _messages.value + ChatMessage(role = MessageRole.USER, text = "מה אני רואה כרגע על המסך?")
+        _isRunning.value = true
+        _liveStatus.value = "👁️ מנתח את המסך שצולם..."
+        viewModelScope.launch {
+            val analysis = analyzeImageWithGodsEye(b64)
+            _liveStatus.value = null
+            _isRunning.value = false
+            _messages.value = _messages.value + ChatMessage(role = MessageRole.ASSISTANT, text = analysis)
+            if (!analysis.startsWith("שגיאה") && !analysis.startsWith("נדרש")) {
+                voiceManager.speak(analysis.take(240), instantLocal = true)
+            }
+        }
+    }
     val requestedMapQuery = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val godsEyeTarget = MutableStateFlow("")
     val navDestRequest = MutableStateFlow("")
@@ -2614,7 +2636,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun triggerMorningBriefing() {
-        sendMessage("תן לי תדרוך בוקר קצר וממוקד בסגנון ג'ארוויס: מה השעה, מזג האוויר העדכני במיקום שלי, מצב הסוללה, התראות אחרונות ופגישות קרובות.")
+        sendMessage("תן לי תדרוך מצב כללי, קצר וממוקד בסגנון ג'ארוויס לפי השעה הנוכחית: מה השעה, מזג האוויר העדכני במיקום שלי, מצב הסוללה והמערכת, התראות אחרונות, מיילים או הודעות חשובות ופגישות קרובות להמשך היום.")
     }
 
     private val fastHttpClient: okhttp3.OkHttpClient by lazy {
