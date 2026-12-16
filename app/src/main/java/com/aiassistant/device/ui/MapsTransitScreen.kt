@@ -898,7 +898,7 @@ fun MapsTransitScreen(
                                                             )
                                                             withContext(Dispatchers.Main) {
                                                                 busNearbyStops = stops
-                                                                busResult = if (stops.isEmpty()) "לא נמצאו תחנות קרובות לכיוון זה." else "בחר תחנה כדי לראות 3 אוטובוסים הבאים ומסלול הליכה לתחנה:"
+                                                                busResult = if (stops.isEmpty()) "כיוון זה לא עובר ליד המיקום הנוכחי שלך (נסה כיוון אחר ברשימה)." else "בחר תחנה כדי לראות 3 אוטובוסים הבאים ומסלול הליכה לתחנה:"
                                                             }
                                                         }
                                                     },
@@ -2162,7 +2162,7 @@ private fun fetchClosestStopsForLineDirection(
         data class StopGeo(val lat: Double, val lon: Double, val code: String, val name: String)
         val nearbyGeoMap = HashMap<Long, StopGeo>()
         try {
-            val nearUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${lat - 0.045}&lat__less=${lat + 0.045}&lon__greater=${lon - 0.045}&lon__less=${lon + 0.045}&limit=300"
+            val nearUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${lat - 0.025}&lat__less=${lat + 0.025}&lon__greater=${lon - 0.025}&lon__less=${lon + 0.025}&limit=1000"
             val nearBody = busHttpClient.newCall(Request.Builder().url(nearUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
             if (nearBody.trim().startsWith("[")) {
                 val nArr = JSONArray(nearBody)
@@ -2179,8 +2179,8 @@ private fun fetchClosestStopsForLineDirection(
         } catch (_: Throwable) {}
 
         val ridesUrls = listOf(
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20asc&limit=25",
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=25"
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20desc&limit=20",
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=20"
         )
         var ridesArr = JSONArray()
         for (ru in ridesUrls) {
@@ -2235,7 +2235,7 @@ private fun fetchClosestStopsForLineDirection(
                 }
             }
             if (stops.isEmpty() && missingIds.isNotEmpty()) {
-                for ((sId, offset, _) in missingIds.take(12)) {
+                for ((sId, offset, _) in missingIds.take(40)) {
                     try {
                         val sBody = busHttpClient.newCall(Request.Builder().url("https://open-bus-stride-api.hasadna.org.il/gtfs_stops/get?id=$sId").build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
                         if (sBody.trim().startsWith("{")) {

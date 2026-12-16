@@ -95,12 +95,16 @@ class JarvisShazamTileService : TileService() {
                     try {
                         val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
                         val comp = ComponentName(this@JarvisShazamTileService, AssistantNotificationListenerService::class.java)
-                        val ctrl = msm?.getActiveSessions(comp).orEmpty().firstOrNull {
-                            it.packageName != packageName && it.playbackState?.state == PlaybackState.STATE_PLAYING
-                        }
+                        val sessions = msm?.getActiveSessions(comp).orEmpty().filter { it.packageName != packageName }
+                        val ctrl = sessions.firstOrNull {
+                            val st = it.playbackState?.state
+                            st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+                        } ?: sessions.firstOrNull()
                         val meta = ctrl?.metadata
-                        val mt = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().trim()
-                        val ma = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty().trim()
+                        val mt = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+                            .ifBlank { meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE).orEmpty() }.trim()
+                        val ma = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+                            .ifBlank { meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST).orEmpty() }.trim()
                         if (mt.isNotBlank()) knownTitle = listOf(mt, ma).filter { it.isNotBlank() }.joinToString(" - ")
                     } catch (_: Throwable) {}
                 }

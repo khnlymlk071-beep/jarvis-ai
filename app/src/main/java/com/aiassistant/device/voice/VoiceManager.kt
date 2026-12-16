@@ -56,7 +56,7 @@ class VoiceManager(context: Context) {
                         .build()
                 )
                 tts?.setPitch(prefs.voicePitch)
-                tts?.setSpeechRate(1.14f)
+                tts?.setSpeechRate(0.98f)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
@@ -94,7 +94,7 @@ class VoiceManager(context: Context) {
     fun preWarmCommonPhrases() {
         val key = prefs.getPrimaryApiKey()
         if (key.isBlank()) return
-        val vName = prefs.liveVoiceName.ifBlank { "Schedar" }
+        val vName = prefs.liveVoiceName.ifBlank { "Schedar" }.ifBlank { "Schedar" }
         val phrases = listOf(
             "בוצע, אדוני.",
             "כן אדוני?",
@@ -179,7 +179,6 @@ class VoiceManager(context: Context) {
             wrappedDone()
             return
         }
-        routeToExternalSpeaker()
 
         val elevenKey = prefs.elevenLabsApiKey
         val voiceId = prefs.elevenLabsVoiceId
@@ -260,52 +259,13 @@ class VoiceManager(context: Context) {
         if (cachedFile.exists() && cachedFile.length() > 256) {
             return cachedFile
         }
-        val models = listOf("gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview")
-        for (ttsModel in models) {
-            try {
-                val bodyJson = JSONObject().apply {
-                    put("model", ttsModel)
-                    put("input", JSONArray().put(JSONObject().apply {
-                        put("type", "user_input")
-                        put("content", JSONArray().put(JSONObject().apply {
-                            put("type", "text")
-                            put("text", text.take(1500))
-                            put("annotations", JSONArray().put(JSONObject().apply {
-                                put("type", "speech_metadata")
-                                put("style", "refined British AI butler, calm, poised, crisp and authoritative")
-                            }))
-                        }))
-                    }))
-                    put("response_format", JSONObject().put("type", "audio"))
-                    put("generation_config", JSONObject().apply {
-                        put("speech_config", JSONArray().put(JSONObject().put("voice", vName)))
-                    })
-                }
-                val req = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/interactions")
-                    .header("x-goog-api-key", activeKey)
-                    .header("Content-Type", "application/json")
-                    .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
-                    val raw = resp.body?.string().orEmpty()
-                    if (raw.isBlank()) return@use
-                    val b64 = extractAudioBase64(JSONObject(raw)) ?: return@use
-                    val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                    cachedFile.writeBytes(bytes)
-                    return cachedFile
-                }
-            } catch (_: Throwable) {
-            }
-        }
-        // Fallback: standard generateContent with AUDIO modality
-        for (gcModel in listOf("gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview")) {
+        // Standard generateContent with AUDIO modality
+        for (gcModel in listOf("gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-tts")) {
             try {
                 val gcBody = JSONObject().apply {
                     put("contents", JSONArray().put(JSONObject().apply {
                         put("role", "user")
-                        put("parts", JSONArray().put(JSONObject().put("text", "Say in a calm, refined British AI butler tone: ${text.take(1200)}")))
+                        put("parts", JSONArray().put(JSONObject().put("text", text.take(1200))))
                     }))
                     put("generationConfig", JSONObject().apply {
                         put("responseModalities", JSONArray().put("AUDIO"))
@@ -434,12 +394,9 @@ class VoiceManager(context: Context) {
                 am.mode = android.media.AudioManager.MODE_NORMAL
             }
             val wantSpeaker = forceSpeaker || prefs.forceExternalSpeaker
-            if (wantSpeaker) {
+            if (wantSpeaker && isBluetoothHeadsetConnected(appContext)) {
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = true
-            } else {
-                @Suppress("DEPRECATION")
-                am.isSpeakerphoneOn = false
             }
             val curVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
             val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
