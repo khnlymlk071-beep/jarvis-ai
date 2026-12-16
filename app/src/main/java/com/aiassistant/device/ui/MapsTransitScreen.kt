@@ -216,7 +216,8 @@ fun MapsTransitScreen(
         val isRealGps = loc.provider == LocationManager.GPS_PROVIDER
         val isFused = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && loc.provider == LocationManager.FUSED_PROVIDER
         // Portable MiFi routers poison NETWORK_PROVIDER and FUSED_PROVIDER with old Wi-Fi MAC locations.
-        if (!isRealGps && lastGpsFixMs > 0L && nowMs - lastGpsFixMs < 60_000L) return
+        if (!isRealGps && lastGpsFixMs > 0L && nowMs - lastGpsFixMs < 300_000L) return
+        if (!isRealGps && (gpsAccuracyMeters ?: 999) <= 45) return
         if (!isRealGps && prefs.savedHomeLat != 0.0 && loc.accuracy > 120f) return
         if (isRealGps) lastGpsFixMs = nowMs
 
@@ -917,41 +918,34 @@ fun MapsTransitScreen(
                                         }
                                     }
 
+                                    var selectedWalkStop by remember { mutableStateOf<BusStopCandidate?>(null) }
                                     if (busNearbyStops.isNotEmpty() && selectedBusDir != null) {
                                         val dir = selectedBusDir!!
                                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            busNearbyStops.forEachIndexed { idx, st ->
+                                            Text(
+                                                "3 תחנות האסיפה הקרובות ביותר בקו ${busLineText.trim()}:",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = Color(0xFF00E5FF)
+                                            )
+                                            busNearbyStops.take(3).forEachIndexed { idx, st ->
                                                 FilledTonalButton(
                                                     onClick = {
-                                                        busResult = "טוען 3 אוטובוסים הבאים ומסלול הליכה לתחנה ${st.stopName}..."
+                                                        selectedWalkStop = st
+                                                        busResult = "בודק זמני קו ${busLineText.trim()} בתחנה ${st.stopName} (מס' ${st.stopCode})..."
                                                         scope.launch(Dispatchers.IO) {
                                                             val busTxt = fetchNext3BusesAtSpecificStop(
                                                                 line = busLineText.trim(),
                                                                 option = dir,
                                                                 stop = st
                                                             )
-                                                            val walkRes = calculateSmartRoute(
-                                                                myLat = userLat,
-                                                                myLon = userLon,
-                                                                originQuery = "המיקום שלי",
-                                                                destQuery = "${st.lat},${st.lon}",
-                                                                desiredArrival = "",
-                                                                isWalking = true
-                                                            )
                                                             withContext(Dispatchers.Main) {
                                                                 busResult = busTxt
                                                                 destPin = st.lat to st.lon
-                                                                if (walkRes.polyline.isNotEmpty()) {
-                                                                    routePolyline = walkRes.polyline
-                                                                    navSteps = listOf("הליכה לתחנה ${st.stopName} (${st.distMeters} מ')") + walkRes.steps
-                                                                }
-                                                                myLat = userLat
-                                                                myLon = userLon
                                                             }
                                                         }
                                                     },
                                                     modifier = Modifier.fillMaxWidth()
-                                                ) { Text("${idx + 1}. ${st.stopName} (מס' ${st.stopCode} • ${st.distMeters} מ')", maxLines = 2) }
+                                                ) { Text("${idx + 1}. ${st.stopName} • מס' תחנה: ${st.stopCode.ifBlank { st.stopId.toString() }} (${st.distMeters} מ')", maxLines = 2) }
                                             }
                                         }
                                     }
@@ -960,7 +954,40 @@ fun MapsTransitScreen(
                                             shape = RoundedCornerShape(12.dp),
                                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                                         ) {
-                                            Text(busResult, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(busResult, style = MaterialTheme.typography.bodySmall)
+                                                val walkTarget = selectedWalkStop
+                                                if (walkTarget != null) {
+                                                    Button(
+                                                        onClick = {
+                                                            scope.launch(Dispatchers.IO) {
+                                                                val walkRes = calculateSmartRoute(
+                                                                    myLat = userLat,
+                                                                    myLon = userLon,
+                                                                    originQuery = "המיקום שלי",
+                                                                    destQuery = "${walkTarget.lat},${walkTarget.lon}",
+                                                                    desiredArrival = "",
+                                                                    isWalking = true
+                                                                )
+                                                                withContext(Dispatchers.Main) {
+                                                                    destPin = walkTarget.lat to walkTarget.lon
+                                                                    if (walkRes.polyline.isNotEmpty()) {
+                                                                        routePolyline = walkRes.polyline
+                                                                        navSteps = listOf("הליכה לתחנה ${walkTarget.stopName} (מס' ${walkTarget.stopCode}, ${walkTarget.distMeters} מ')") + walkRes.steps
+                                                                        walkResult = walkRes.summary
+                                                                    }
+                                                                    followUser = true
+                                                                    myLat = userLat
+                                                                    myLon = userLon
+                                                                    mapZoom = 17
+                                                                    isMapSheetOpen = false
+                                                                }
+                                                            }
+                                                        },
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) { Text("מפת הליכה לתחנה ${walkTarget.stopName} 🚶") }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2171,7 +2198,7 @@ private fun fetchClosestStopsForLineDirection(
         data class StopGeo(val lat: Double, val lon: Double, val code: String, val name: String)
         val nearbyGeoMap = HashMap<Long, StopGeo>()
         try {
-            val nearUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${lat - 0.025}&lat__less=${lat + 0.025}&lon__greater=${lon - 0.025}&lon__less=${lon + 0.025}&limit=1000"
+            val nearUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${lat - 0.014}&lat__less=${lat + 0.014}&lon__greater=${lon - 0.014}&lon__less=${lon + 0.014}&limit=1000"
             val nearBody = busHttpClient.newCall(Request.Builder().url(nearUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
             if (nearBody.trim().startsWith("[")) {
                 val nArr = JSONArray(nearBody)
@@ -2187,9 +2214,11 @@ private fun fetchClosestStopsForLineDirection(
             }
         } catch (_: Throwable) {}
 
+        val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         val ridesUrls = listOf(
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=20",
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20desc&limit=20"
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&start_time_from=${todayStr}T00:00:00%2B02:00&limit=10",
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20desc&limit=15",
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=15"
         )
         var ridesArr = JSONArray()
         for (ru in ridesUrls) {
@@ -2201,19 +2230,23 @@ private fun fetchClosestStopsForLineDirection(
                 if (parsed.length() > 0) { ridesArr = parsed; break }
             }
         }
-        val stops = mutableListOf<BusStopCandidate>()
-        for (rIdx in 0 until minOf(5, ridesArr.length())) {
+        var bestRouteStops = emptyList<BusStopCandidate>()
+        for (rIdx in 0 until minOf(4, ridesArr.length())) {
             val sampleRide = ridesArr.getJSONObject(rIdx)
             val sampleRideId = sampleRide.optLong("id", -1L)
             val sampleStartMins = parseIsoTimeMinutes(sampleRide.optString("start_time", "")) ?: 0
             if (sampleRideId <= 0) continue
-            val rsUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_ride_id=$sampleRideId&limit=150"
+            val rsUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_ride_stops/list?gtfs_ride_id=$sampleRideId&order_by=stop_sequence%20asc&limit=180"
             val rsBody = try {
                 busHttpClient.newCall(Request.Builder().url(rsUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
             } catch (_: Throwable) { "" }
             val rsArr = if (rsBody.trim().startsWith("[")) JSONArray(rsBody) else JSONArray()
+            if (rsArr.length() == 0) continue
+            val candidateStops = mutableListOf<BusStopCandidate>()
             val missingIds = mutableListOf<Triple<Long, Int, String>>()
-            for (i in 0 until rsArr.length()) {
+            // Exclude final drop-off-only terminus when route has multiple stops
+            val pickupLimit = if (rsArr.length() > 1) rsArr.length() - 1 else rsArr.length()
+            for (i in 0 until pickupLimit) {
                 val st = rsArr.getJSONObject(i)
                 val sId = st.optLong("gtfs_stop_id", -1L)
                 if (sId <= 0) continue
@@ -2238,13 +2271,13 @@ private fun fetchClosestStopsForLineDirection(
                 }
                 if (!sLat.isNaN() && !sLon.isNaN()) {
                     val d = haversineMeters(lat, lon, sLat, sLon)
-                    stops.add(BusStopCandidate(sId, sCode, sName.ifBlank { "תחנה" }, sLat, sLon, d, offset))
+                    candidateStops.add(BusStopCandidate(sId, sCode, sName.ifBlank { "תחנה" }, sLat, sLon, d, offset))
                 } else {
                     missingIds.add(Triple(sId, offset, sName))
                 }
             }
-            if (stops.isEmpty() && missingIds.isNotEmpty()) {
-                for ((sId, offset, _) in missingIds.take(40)) {
+            if (candidateStops.isEmpty() && missingIds.isNotEmpty()) {
+                for ((sId, offset, _) in missingIds.take(60)) {
                     try {
                         val sBody = busHttpClient.newCall(Request.Builder().url("https://open-bus-stride-api.hasadna.org.il/gtfs_stops/get?id=$sId").build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
                         if (sBody.trim().startsWith("{")) {
@@ -2253,23 +2286,18 @@ private fun fetchClosestStopsForLineDirection(
                             val sLon = so.optDouble("lon", Double.NaN)
                             if (!sLat.isNaN() && !sLon.isNaN()) {
                                 val d = haversineMeters(lat, lon, sLat, sLon)
-                                stops.add(BusStopCandidate(sId, so.optString("code", "").trim(), so.optString("name", "תחנה").trim(), sLat, sLon, d, offset))
+                                candidateStops.add(BusStopCandidate(sId, so.optString("code", "").trim(), so.optString("name", "תחנה").trim(), sLat, sLon, d, offset))
                             }
                         }
                     } catch (_: Throwable) {}
                 }
             }
-            if (stops.isNotEmpty()) break
-        }
-        if (stops.isEmpty() && nearbyGeoMap.isNotEmpty()) {
-            nearbyGeoMap.entries.forEach { (id, g) ->
-                val d = haversineMeters(lat, lon, g.lat, g.lon)
-                if (d <= 1200) {
-                    stops.add(BusStopCandidate(id, g.code, g.name, g.lat, g.lon, d, 0))
-                }
+            if (candidateStops.size > bestRouteStops.size) {
+                bestRouteStops = candidateStops
             }
+            if (bestRouteStops.size >= 10) break
         }
-        stops.sortedBy { it.distMeters }.distinctBy { it.stopId }.take(4)
+        bestRouteStops.sortedBy { it.distMeters }.distinctBy { it.stopId }.take(3)
     } catch (_: Throwable) {
         emptyList()
     }

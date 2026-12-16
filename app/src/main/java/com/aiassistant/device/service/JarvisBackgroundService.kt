@@ -419,7 +419,7 @@ class JarvisBackgroundService : Service() {
                     }
                     val spoken = listenOnceViaSpeechRecognizer().trim()
                     if (spoken.isBlank() || isForegroundMicBusy || VoiceManager.isSpeaking) {
-                        delay(120)
+                        delay(450)
                         continue
                     }
                     val instantReply = tryExecuteInstantCommand(spoken)
@@ -572,9 +572,9 @@ class JarvisBackgroundService : Service() {
                         sum += v * v
                     }
                     val rms = kotlin.math.sqrt(sum / n)
-                    if (rms > 500.0) {
+                    if (rms > 950.0) {
                         loudStreak++
-                        if (loudStreak >= 2) return@withContext true
+                        if (loudStreak >= 4) return@withContext true
                     } else {
                         loudStreak = 0
                     }
@@ -636,7 +636,7 @@ class JarvisBackgroundService : Service() {
                             lastPartial = partial
                             silenceJob?.cancel()
                             silenceJob = serviceScope.launch {
-                                delay(140)
+                                delay(520)
                                 kotlinx.coroutines.withContext(Dispatchers.Main) { finish(lastPartial) }
                             }
                         }

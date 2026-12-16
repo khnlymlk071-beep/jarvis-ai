@@ -423,7 +423,8 @@ class VoiceManager(context: Context) {
             if (curVol <= 1 && maxVol > 2) {
                 am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (maxVol * 0.75).toInt(), 0)
             }
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val needDuck = com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow
+            if (needDuck && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                 val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(
                         android.media.AudioAttributes.Builder()
@@ -434,7 +435,7 @@ class VoiceManager(context: Context) {
                     .build()
                 activeFocusRequest = req
                 am.requestAudioFocus(req)
-            } else {
+            } else if (needDuck) {
                 @Suppress("DEPRECATION")
                 am.requestAudioFocus(
                     null,
