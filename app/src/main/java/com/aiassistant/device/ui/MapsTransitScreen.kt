@@ -2179,8 +2179,8 @@ private fun fetchClosestStopsForLineDirection(
         } catch (_: Throwable) {}
 
         val ridesUrls = listOf(
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20desc&limit=20",
-            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=20"
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=20",
+            "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20desc&limit=20"
         )
         var ridesArr = JSONArray()
         for (ru in ridesUrls) {
@@ -2251,6 +2251,14 @@ private fun fetchClosestStopsForLineDirection(
                 }
             }
             if (stops.isNotEmpty()) break
+        }
+        if (stops.isEmpty() && nearbyGeoMap.isNotEmpty()) {
+            nearbyGeoMap.entries.forEach { (id, g) ->
+                val d = haversineMeters(lat, lon, g.lat, g.lon)
+                if (d <= 1200) {
+                    stops.add(BusStopCandidate(id, g.code, g.name, g.lat, g.lon, d, 0))
+                }
+            }
         }
         stops.sortedBy { it.distMeters }.distinctBy { it.stopId }.take(4)
     } catch (_: Throwable) {

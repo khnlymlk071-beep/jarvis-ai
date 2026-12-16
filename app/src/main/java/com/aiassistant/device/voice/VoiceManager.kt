@@ -29,8 +29,9 @@ class VoiceManager(context: Context) {
     private val prefs = PreferencesManager(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
         .build()
 
     private var tts: TextToSpeech? = null
@@ -141,17 +142,7 @@ class VoiceManager(context: Context) {
         fun ensureMicReady(context: Context) {
             try {
                 val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                if (am.mode != android.media.AudioManager.MODE_NORMAL || am.isBluetoothScoOn) {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                        try { am.clearCommunicationDevice() } catch (_: Throwable) {}
-                    } else {
-                        @Suppress("DEPRECATION")
-                        am.isBluetoothScoOn = false
-                        @Suppress("DEPRECATION")
-                        try { am.stopBluetoothSco() } catch (_: Throwable) {}
-                    }
-                    @Suppress("DEPRECATION")
-                    am.isSpeakerphoneOn = false
+                if (am.mode != android.media.AudioManager.MODE_NORMAL) {
                     am.mode = android.media.AudioManager.MODE_NORMAL
                 }
             } catch (_: Throwable) {}
@@ -194,9 +185,20 @@ class VoiceManager(context: Context) {
                 }
             }
         } else if (prefs.apiKey.isNotBlank()) {
+            val key = prefs.getPrimaryApiKey()
+            val vName = prefs.liveVoiceName.ifBlank { "Schedar" }
+            val cacheDir = File(appContext.cacheDir, "tts_cache")
+            val cachedFile = File(cacheDir, "tts_${vName}_${text.trim().hashCode()}.wav")
+            if (cachedFile.exists() && cachedFile.length() > 256) {
+                playMp3File(cachedFile) { wrappedDone() }
+                return
+            }
+            if (instantLocal && ttsReady) {
+                speakWithAndroidTts(text, wrappedDone)
+                CoroutineScope(Dispatchers.IO).launch { fetchGeminiTtsAudio(text, key, vName) }
+                return
+            }
             CoroutineScope(Dispatchers.IO).launch {
-                val key = prefs.getPrimaryApiKey()
-                val vName = prefs.liveVoiceName
                 val sentences = text.split(Regex("(?<=[.!?\\n])\\s+")).map { it.trim() }.filter { it.isNotBlank() }
                 if (sentences.size <= 1) {
                     val wav = fetchGeminiTtsAudio(text, key, vName)
@@ -260,7 +262,7 @@ class VoiceManager(context: Context) {
             return cachedFile
         }
         // Standard generateContent with AUDIO modality
-        for (gcModel in listOf("gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-tts")) {
+        for (gcModel in listOf("gemini-2.5-flash-preview-tts")) {
             try {
                 val gcBody = JSONObject().apply {
                     put("contents", JSONArray().put(JSONObject().apply {
@@ -383,18 +385,10 @@ class VoiceManager(context: Context) {
     fun routeToExternalSpeaker(forceSpeaker: Boolean = false) {
         try {
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                try { am.clearCommunicationDevice() } catch (_: Throwable) {}
-            }
-            @Suppress("DEPRECATION")
-            am.isBluetoothScoOn = false
-            @Suppress("DEPRECATION")
-            try { am.stopBluetoothSco() } catch (_: Throwable) {}
             if (am.mode != android.media.AudioManager.MODE_NORMAL) {
                 am.mode = android.media.AudioManager.MODE_NORMAL
             }
-            val wantSpeaker = forceSpeaker || prefs.forceExternalSpeaker
-            if (wantSpeaker && isBluetoothHeadsetConnected(appContext)) {
+            if (forceSpeaker && isBluetoothHeadsetConnected(appContext)) {
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = true
             }

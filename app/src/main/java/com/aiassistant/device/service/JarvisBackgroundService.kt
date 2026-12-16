@@ -562,7 +562,7 @@ class JarvisBackgroundService : Service() {
                             lastPartial = partial
                             silenceJob?.cancel()
                             silenceJob = serviceScope.launch {
-                                delay(240)
+                                delay(140)
                                 kotlinx.coroutines.withContext(Dispatchers.Main) { finish(lastPartial) }
                             }
                         }

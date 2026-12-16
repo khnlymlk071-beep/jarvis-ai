@@ -43,13 +43,19 @@ class JarvisShazamTileService : TileService() {
     private var shazamJob: Job? = null
     private var voiceMgr: VoiceManager? = null
 
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     private fun updateTileUi(active: Boolean, sub: String) {
-        val tile = qsTile ?: return
-        tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = sub
+        mainHandler.post {
+            try {
+                val tile = qsTile ?: return@post
+                tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    tile.subtitle = sub
+                }
+                tile.updateTile()
+            } catch (_: Throwable) {}
         }
-        tile.updateTile()
     }
 
     override fun onStartListening() {
@@ -110,6 +116,23 @@ class JarvisShazamTileService : TileService() {
                 }
 
                 var song = ""
+                if (knownTitle.isBlank()) {
+                    try {
+                        val recent = AssistantNotificationListenerService.getRecentNotifications(12).optJSONArray("notifications")
+                        if (recent != null) {
+                            for (i in 0 until recent.length()) {
+                                val n = recent.optJSONObject(i) ?: continue
+                                val pkg = n.optString("packageName").lowercase()
+                                val title = n.optString("title").trim()
+                                val text = n.optString("text").trim()
+                                if (title.isNotBlank() && (pkg.contains("youtube") || pkg.contains("spotify") || pkg.contains("music") || pkg.contains("chrome") || pkg.contains("shazam") || pkg.contains("soundcloud"))) {
+                                    knownTitle = listOf(title, text).filter { it.isNotBlank() }.joinToString(" - ").take(120)
+                                    break
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                }
                 var ytUrl = ""
                 if (knownTitle.isNotBlank()) {
                     withContext(Dispatchers.Main) {
