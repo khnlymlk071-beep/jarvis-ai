@@ -1376,6 +1376,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         // 1b. External Speakerphone Instant Control
+        if (q.contains("כבה רמקול") || q.contains("בטל רמקול") || q.contains("חזור לאוזנייה") || q.contains("דבר מהאוזנייה")) {
+            prefs.forceExternalSpeaker = false
+            return "חזרתי לשמע רגיל, אדוני."
+        }
         if (q.contains("רמקול חיצוני") || q == "הפעל רמקול" || q == "תדליק רמקול" || q == "תעביר לרמקול") {
             voiceManager.routeToExternalSpeaker(forceSpeaker = true)
             return "הרמקול החיצוני הופעל, אדוני."

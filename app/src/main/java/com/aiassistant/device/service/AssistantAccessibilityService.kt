@@ -85,6 +85,12 @@ class AssistantAccessibilityService : AccessibilityService() {
                     } catch (_: Throwable) {}
                 }
 
+                if (knownTitle.isBlank()) {
+                    try {
+                        val hint = extractActiveVideoSongHint()
+                        if (hint.isNotBlank()) knownTitle = hint
+                    } catch (_: Throwable) {}
+                }
                 var song = ""
                 var ytUrl = ""
 
@@ -553,6 +559,43 @@ class AssistantAccessibilityService : AccessibilityService() {
     }
 
     fun getActivePackage(): String = rootInActiveWindow?.packageName?.toString().orEmpty()
+
+    fun extractActiveVideoSongHint(): String {
+        val root = rootInActiveWindow ?: return ""
+        val pkg = root.packageName?.toString()?.lowercase().orEmpty()
+        val isVideoApp = pkg.contains("musically") || pkg.contains("trill") || pkg.contains("tiktok") ||
+            pkg.contains("instagram") || pkg.contains("youtube") || pkg.contains("facebook")
+        if (!isVideoApp) return ""
+        val collected = LinkedHashSet<String>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 160) {
+            val node = queue.removeFirst()
+            visited++
+            val t = node.text?.toString()?.trim().orEmpty()
+            val d = node.contentDescription?.toString()?.trim().orEmpty()
+            for (s in listOf(t, d)) {
+                if (s.length in 3..140 &&
+                    !s.equals("Like", true) && !s.equals("Comment", true) && !s.equals("Share", true) &&
+                    !s.contains("לייק") && !s.contains("תגובה") && !s.contains("שיתוף")
+                ) {
+                    collected.add(s)
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        if (collected.isEmpty()) return ""
+        val prioritized = collected.filter {
+            it.contains("♫") || it.contains("🎵") || it.contains("🎶") ||
+                it.contains("צליל מקורי") || it.contains("original sound", true) ||
+                it.contains(" - ") || it.contains("שיר") || it.contains("music", true)
+        }
+        val picks = if (prioritized.isNotEmpty()) prioritized.take(5) else collected.toList().takeLast(6)
+        return picks.joinToString(" | ").take(400)
+    }
 
     fun hasEditableField(): Boolean {
         val root = rootInActiveWindow ?: return false

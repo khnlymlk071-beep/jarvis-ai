@@ -40,6 +40,8 @@ class VoiceManager(context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     private var onSpeakDoneCallback: (() -> Unit)? = null
     private var activeFocusRequest: android.media.AudioFocusRequest? = null
+    @Volatile
+    private var pendingSynthFile: Pair<File, () -> Unit>? = null
 
     init {
         tts = TextToSpeech(appContext) { status ->
@@ -61,10 +63,19 @@ class VoiceManager(context: Context) {
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
+                        if (utteranceId == "jarvis_file_synth") {
+                            val pair = pendingSynthFile
+                            pendingSynthFile = null
+                            if (pair != null && pair.first.exists() && pair.first.length() > 128) {
+                                mainHandler.post { playMp3File(pair.first, pair.second) }
+                                return
+                            }
+                        }
                         mainHandler.post { onSpeakDoneCallback?.invoke() }
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
+                        if (utteranceId == "jarvis_file_synth") pendingSynthFile = null
                         mainHandler.post { onSpeakDoneCallback?.invoke() }
                     }
                 })
@@ -349,6 +360,18 @@ class VoiceManager(context: Context) {
         routeToExternalSpeaker()
         tts?.setPitch(prefs.voicePitch)
         if (ttsReady) {
+            if (prefs.forceExternalSpeaker && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                try {
+                    val outFile = File(appContext.cacheDir, "tts_spk_${System.currentTimeMillis()}.wav")
+                    val cb = { onDone?.invoke(); Unit }
+                    pendingSynthFile = outFile to cb
+                    val r = tts?.synthesizeToFile(text, null, outFile, "jarvis_file_synth")
+                    if (r == TextToSpeech.SUCCESS) return
+                    pendingSynthFile = null
+                } catch (_: Throwable) {
+                    pendingSynthFile = null
+                }
+            }
             val params = android.os.Bundle().apply {
                 putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
             }
@@ -382,16 +405,19 @@ class VoiceManager(context: Context) {
         }
     }
 
+    private fun findBuiltInSpeaker(am: android.media.AudioManager): android.media.AudioDeviceInfo? {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+                .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        } else null
+    }
+
     fun routeToExternalSpeaker(forceSpeaker: Boolean = false) {
         try {
+            if (forceSpeaker) {
+                prefs.forceExternalSpeaker = true
+            }
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            if (am.mode != android.media.AudioManager.MODE_NORMAL) {
-                am.mode = android.media.AudioManager.MODE_NORMAL
-            }
-            if (forceSpeaker && isBluetoothHeadsetConnected(appContext)) {
-                @Suppress("DEPRECATION")
-                am.isSpeakerphoneOn = true
-            }
             val curVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
             val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
             if (curVol <= 1 && maxVol > 2) {
@@ -430,6 +456,10 @@ class VoiceManager(context: Context) {
                         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
+                if (prefs.forceExternalSpeaker && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                    findBuiltInSpeaker(am)?.let { setPreferredDevice(it) }
+                }
                 setDataSource(file.absolutePath)
                 setOnCompletionListener { onDone() }
                 setOnErrorListener { _, _, _ -> onDone(); true }

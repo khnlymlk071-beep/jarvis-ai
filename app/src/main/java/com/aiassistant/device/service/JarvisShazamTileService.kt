@@ -133,6 +133,12 @@ class JarvisShazamTileService : TileService() {
                         }
                     } catch (_: Throwable) {}
                 }
+                if (knownTitle.isBlank()) {
+                    try {
+                        val hint = AssistantAccessibilityService.instance?.extractActiveVideoSongHint().orEmpty()
+                        if (hint.isNotBlank()) knownTitle = hint
+                    } catch (_: Throwable) {}
+                }
                 var ytUrl = ""
                 if (knownTitle.isNotBlank()) {
                     withContext(Dispatchers.Main) {

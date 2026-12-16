@@ -143,10 +143,13 @@ fun MapsTransitScreen(
     var foodBusResult by remember { mutableStateOf("") }
 
 
-    var myLat by remember { mutableStateOf(31.7683) }
-    var myLon by remember { mutableStateOf(35.2137) }
-    var userLat by remember { mutableStateOf(31.7683) }
-    var userLon by remember { mutableStateOf(35.2137) }
+    val prefs = remember { com.aiassistant.device.data.PreferencesManager(context) }
+    val initLat = if (prefs.savedHomeLat != 0.0) prefs.savedHomeLat else 32.0853
+    val initLon = if (prefs.savedHomeLon != 0.0) prefs.savedHomeLon else 34.8280
+    var myLat by remember { mutableStateOf(initLat) }
+    var myLon by remember { mutableStateOf(initLon) }
+    var userLat by remember { mutableStateOf(initLat) }
+    var userLon by remember { mutableStateOf(initLon) }
     var userBearing by remember { mutableStateOf(0f) }
     var followUser by remember { mutableStateOf(true) }
     var destPin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
@@ -203,7 +206,6 @@ fun MapsTransitScreen(
             } catch (_: Throwable) {}
         }
     }
-    val prefs = remember { com.aiassistant.device.data.PreferencesManager(context) }
     var locationSourceLabel by remember { mutableStateOf("מאמת מיקום...") }
     var manualLocText by remember { mutableStateOf(prefs.savedHomeAddress) }
     var showManualLocBar by remember { mutableStateOf(false) }
@@ -211,16 +213,17 @@ fun MapsTransitScreen(
     @SuppressLint("MissingPermission")
     fun applyBestLocation(loc: android.location.Location) {
         val nowMs = System.currentTimeMillis()
-        val isGpsOrFused = loc.provider == LocationManager.GPS_PROVIDER ||
-            (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && loc.provider == LocationManager.FUSED_PROVIDER)
-        // Portable MiFi routers cache old Wi-Fi MAC locations: ignore NETWORK_PROVIDER when GPS/FUSED fixed recently
-        if (!isGpsOrFused && nowMs - lastGpsFixMs < 15_000L) return
-        if (isGpsOrFused) lastGpsFixMs = nowMs
+        val isRealGps = loc.provider == LocationManager.GPS_PROVIDER
+        val isFused = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && loc.provider == LocationManager.FUSED_PROVIDER
+        // Portable MiFi routers poison NETWORK_PROVIDER and FUSED_PROVIDER with old Wi-Fi MAC locations.
+        if (!isRealGps && lastGpsFixMs > 0L && nowMs - lastGpsFixMs < 60_000L) return
+        if (!isRealGps && prefs.savedHomeLat != 0.0 && loc.accuracy > 120f) return
+        if (isRealGps) lastGpsFixMs = nowMs
 
         speedKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).toInt().coerceAtLeast(0) else 0
         val curAcc = gpsAccuracyMeters
         val isFresher = (nowMs - lastAnyFixMs) >= 1200L && loc.accuracy <= 120f
-        if (curAcc == null || isGpsOrFused || isFresher || loc.accuracy <= curAcc + 25f) {
+        if (curAcc == null || isRealGps || (!isFused && isFresher && lastGpsFixMs == 0L) || (isFused && lastGpsFixMs == 0L && loc.accuracy <= 80f) || loc.accuracy <= curAcc + 25f) {
             lastAnyFixMs = nowMs
             if (loc.hasBearing() && loc.speed > 0.6f) {
                 userBearing = loc.bearing
@@ -236,7 +239,7 @@ fun MapsTransitScreen(
                 myLon = loc.longitude
             }
             gpsAccuracyMeters = loc.accuracy.toInt()
-            val provLabel = if (loc.provider == LocationManager.GPS_PROVIDER) "GPS" else if (isGpsOrFused) "Fused" else "רשת"
+            val provLabel = if (isRealGps) "GPS" else if (isFused) "Fused" else "רשת"
             locationSourceLabel = "📡 $provLabel (${loc.accuracy.toInt()}מ')"
         }
     }
@@ -308,11 +311,17 @@ fun MapsTransitScreen(
                 add(LocationManager.NETWORK_PROVIDER)
                 add(LocationManager.PASSIVE_PROVIDER)
             }
+            val gpsFix = try { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) } catch (_: Throwable) { null }
             val fixes = allProviders.mapNotNull { p -> try { lm.getLastKnownLocation(p) } catch (_: Throwable) { null } }
-            val bestFix = fixes
-                .filter { System.currentTimeMillis() - it.time < 30 * 60 * 1000L }
-                .minByOrNull { it.accuracy }
-                ?: fixes.maxByOrNull { it.time }
+            val bestFix = if (gpsFix != null && System.currentTimeMillis() - gpsFix.time < 2 * 60 * 60 * 1000L) {
+                gpsFix
+            } else {
+                fixes
+                    .filter { System.currentTimeMillis() - it.time < 30 * 60 * 1000L && it.accuracy <= 150f }
+                    .minByOrNull { it.accuracy }
+                    ?: gpsFix
+                    ?: fixes.maxByOrNull { it.time }
+            }
             if (bestFix != null) {
                 hasGpsLock = true
                 applyBestLocation(bestFix)

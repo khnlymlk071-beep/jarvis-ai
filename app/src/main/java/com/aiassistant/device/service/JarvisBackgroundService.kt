@@ -356,6 +356,10 @@ class JarvisBackgroundService : Service() {
             com.aiassistant.device.tools.InternalMusicPlayer.stop(this)
             return "כיביתי את המוזיקה, אדוני."
         }
+        if (cmd.contains("כבה רמקול") || cmd.contains("בטל רמקול") || cmd.contains("חזור לאוזנייה") || cmd.contains("דבר מהאוזנייה")) {
+            PreferencesManager(this).forceExternalSpeaker = false
+            return "חזרתי לשמע רגיל, אדוני."
+        }
         if (cmd.contains("דבר מהרמקול") || cmd.contains("הפעל רמקול חיצוני")) {
             PreferencesManager(this).forceExternalSpeaker = true
             return "עברתי לרמקול החיצוני, אדוני."
@@ -406,6 +410,13 @@ class JarvisBackgroundService : Service() {
                 }
                 if (hasSr) {
                     VoiceProfileManager.forceReleaseSharedRecorder()
+                    if (System.currentTimeMillis() >= awakeUntilMs) {
+                        val heardSpeech = waitForSpeechOnset()
+                        if (!heardSpeech || !isActive || isForegroundMicBusy || VoiceManager.isSpeaking) {
+                            delay(220)
+                            continue
+                        }
+                    }
                     val spoken = listenOnceViaSpeechRecognizer().trim()
                     if (spoken.isBlank() || isForegroundMicBusy || VoiceManager.isSpeaking) {
                         delay(120)
@@ -515,6 +526,69 @@ class JarvisBackgroundService : Service() {
                     delay(150)
                 }
             }
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private suspend fun waitForSpeechOnset(): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val sr = 16000
+        val minBuf = android.media.AudioRecord.getMinBufferSize(
+            sr,
+            android.media.AudioFormat.CHANNEL_IN_MONO,
+            android.media.AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf <= 0) {
+            delay(400)
+            return@withContext false
+        }
+        var rec: android.media.AudioRecord? = null
+        try {
+            rec = android.media.AudioRecord(
+                android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                sr,
+                android.media.AudioFormat.CHANNEL_IN_MONO,
+                android.media.AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(minBuf, sr / 2)
+            )
+            if (rec.state != android.media.AudioRecord.STATE_INITIALIZED) {
+                delay(500)
+                return@withContext false
+            }
+            rec.startRecording()
+            val frame = ShortArray(320)
+            var loudStreak = 0
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val bm = getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+            while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                val shouldListen = pm.isInteractive || bm.isCharging || VoiceManager.isBluetoothHeadsetConnected(this@JarvisBackgroundService)
+                if (!shouldListen || isForegroundMicBusy || VoiceManager.isSpeaking || System.currentTimeMillis() < awakeUntilMs) {
+                    return@withContext System.currentTimeMillis() < awakeUntilMs
+                }
+                val n = rec.read(frame, 0, frame.size)
+                if (n > 0) {
+                    var sum = 0.0
+                    for (i in 0 until n) {
+                        val v = frame[i].toDouble()
+                        sum += v * v
+                    }
+                    val rms = kotlin.math.sqrt(sum / n)
+                    if (rms > 500.0) {
+                        loudStreak++
+                        if (loudStreak >= 2) return@withContext true
+                    } else {
+                        loudStreak = 0
+                    }
+                } else {
+                    delay(40)
+                }
+            }
+            false
+        } catch (_: Throwable) {
+            delay(500)
+            false
+        } finally {
+            try { rec?.stop() } catch (_: Throwable) {}
+            try { rec?.release() } catch (_: Throwable) {}
         }
     }
 
