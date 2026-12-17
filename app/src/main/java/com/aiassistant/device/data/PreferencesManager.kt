@@ -170,7 +170,12 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putBoolean("morning_briefing_enabled", value).apply()
 
     var runWhenScreenOff: Boolean
-        get() = prefs.getBoolean("run_when_screen_off", true)
+        get() {
+            if (!prefs.getBoolean("bg_mic_fix_v109", false)) {
+                prefs.edit().putBoolean("bg_mic_fix_v109", true).putBoolean("run_when_screen_off", false).putBoolean("force_external_speaker", false).apply()
+            }
+            return prefs.getBoolean("run_when_screen_off", false)
+        }
         set(value) = prefs.edit().putBoolean("run_when_screen_off", value).apply()
 
     var forceExternalSpeaker: Boolean

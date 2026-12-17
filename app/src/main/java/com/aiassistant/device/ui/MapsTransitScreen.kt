@@ -2245,6 +2245,43 @@ private fun fetchClosestStopsForLineDirection(
             }
         } catch (_: Throwable) {}
 
+        // Primary (same live MOT SIRI GPS source as אוטובוס קרוב): query curlbus.app for closest physical stops
+        try {
+            val targetLine = option.directionLabel.substringAfter("קו ").substringBefore(":").trim()
+            if (targetLine.isNotBlank() && nearbyGeoMap.isNotEmpty()) {
+                val sortedNearby = nearbyGeoMap.entries
+                    .map { (id, g) -> Triple(id, g, haversineMeters(lat, lon, g.lat, g.lon)) }
+                    .filter { it.second.code.isNotBlank() && it.third <= 1200 }
+                    .sortedBy { it.third }
+                    .take(10)
+                val curlHits = mutableListOf<BusStopCandidate>()
+                for ((id, g, d) in sortedNearby) {
+                    val req = Request.Builder()
+                        .url("https://curlbus.app/${g.code}")
+                        .header("Accept", "application/json")
+                        .build()
+                    val body = try {
+                        busHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+                    } catch (_: Throwable) { "" }
+                    if (!body.trim().startsWith("{")) continue
+                    val rootObj = try { JSONObject(body) } catch (_: Throwable) { continue }
+                    val visits = rootObj.optJSONObject("visits")?.optJSONArray(g.code) ?: JSONArray()
+                    for (vi in 0 until visits.length()) {
+                        val v = visits.optJSONObject(vi) ?: continue
+                        val ln = v.optString("line_name", "").trim()
+                        if (ln.equals(targetLine, ignoreCase = true)) {
+                            curlHits.add(BusStopCandidate(id, g.code, g.name, g.lat, g.lon, d, 0))
+                            break
+                        }
+                    }
+                    if (curlHits.size >= 3) break
+                }
+                if (curlHits.isNotEmpty()) {
+                    return curlHits.sortedBy { it.distMeters }.distinctBy { it.stopCode }.take(3)
+                }
+            }
+        } catch (_: Throwable) {}
+
         val ridesUrls = listOf(
             "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&limit=15",
             "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20desc&limit=15"
@@ -2345,6 +2382,45 @@ private fun fetchNext3BusesAtSpecificStop(
 ): String {
     return try {
         val cleanLine = line.trim().split(Regex("\\s+")).firstOrNull().orEmpty().ifBlank { line.trim() }
+        // Live MOT SIRI GPS ETAs via curlbus.app (same feed as אוטובוס קרוב)
+        if (stop.stopCode.isNotBlank()) {
+            try {
+                val req = Request.Builder()
+                    .url("https://curlbus.app/${stop.stopCode}")
+                    .header("Accept", "application/json")
+                    .build()
+                val cbBody = busHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+                if (cbBody.trim().startsWith("{")) {
+                    val cbObj = JSONObject(cbBody)
+                    val visits = cbObj.optJSONObject("visits")?.optJSONArray(stop.stopCode) ?: JSONArray()
+                    val nowCalLive = Calendar.getInstance()
+                    val nowMinsLive = nowCalLive.get(Calendar.HOUR_OF_DAY) * 60 + nowCalLive.get(Calendar.MINUTE)
+                    val liveList = mutableListOf<Pair<String, Int>>()
+                    for (vi in 0 until visits.length()) {
+                        val v = visits.optJSONObject(vi) ?: continue
+                        if (!v.optString("line_name", "").trim().equals(cleanLine, ignoreCase = true)) continue
+                        val etaIso = v.optString("eta", "").trim()
+                        val etaMins = parseIsoTimeMinutes(etaIso) ?: continue
+                        var waitM = etaMins - nowMinsLive
+                        if (waitM < -60) waitM += 1440
+                        if (waitM < 0) waitM = 0
+                        liveList.add(formatMinutesAsHhMm(etaMins) to waitM)
+                    }
+                    if (liveList.isNotEmpty()) {
+                        return buildString {
+                            appendLine("קו $cleanLine (${option.agency}) • ${option.directionLabel}")
+                            appendLine("תחנה: ${stop.stopName} (מס' ${stop.stopCode} • ${stop.distMeters} מ' ממך)")
+                            appendLine()
+                            appendLine("זמני אמת (GPS משרד התחבורה):")
+                            liveList.sortedBy { it.second }.take(3).forEachIndexed { idx, (hhmm, waitM) ->
+                                val etaTxt = if (waitM == 0) "מגיע עכשיו" else "בעוד $waitM דק'"
+                                appendLine("${idx + 1}. שעה $hhmm ($etaTxt)")
+                            }
+                        }.trim()
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
         val ridesUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_rides/list?gtfs_route_id=${option.routeId}&order_by=start_time%20asc&limit=120"
         val rb = try {
             busHttpClient.newCall(Request.Builder().url(ridesUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }

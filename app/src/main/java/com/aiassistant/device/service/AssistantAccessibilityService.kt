@@ -581,41 +581,59 @@ class AssistantAccessibilityService : AccessibilityService() {
     private fun extractSongHintFromNode(root: AccessibilityNodeInfo): String {
         val rootPkg = root.packageName?.toString()?.lowercase().orEmpty()
         if (rootPkg.contains("systemui") || rootPkg.contains("aiassistant") || rootPkg.contains("launcher")) return ""
-        val collected = LinkedHashSet<String>()
+        val uiJunkExact = setOf(
+            "בית", "חברים", "יצירה", "תיבת דואר נכנס", "פרופיל", "חיפוש", "קהילה", "במעקב", "עבורך",
+            "מועדפים", "שמורים", "לייק", "תגובות", "שיתוף", "הוסף", "עקוב", "שידור חי",
+            "home", "friends", "create", "inbox", "profile", "search", "community", "following", "for you",
+            "like", "comment", "comments", "share", "follow", "live", "shop", "discover", "reels", "shorts"
+        )
+        val musicIdHits = LinkedHashSet<String>()
+        val captionHits = LinkedHashSet<String>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
-        while (queue.isNotEmpty() && visited < 220) {
+        while (queue.isNotEmpty() && visited < 280) {
             val node = queue.removeFirst()
             visited++
             val nPkg = node.packageName?.toString()?.lowercase().orEmpty()
             if (nPkg.contains("systemui") || nPkg.contains("aiassistant")) continue
+            val vid = node.viewIdResourceName?.lowercase().orEmpty()
+            val isMusicNode = vid.contains("music") || vid.contains("sound") || vid.contains("song") ||
+                vid.contains("audio") || vid.contains("track") || vid.contains("marquee")
             val t = node.text?.toString()?.trim().orEmpty()
             val d = node.contentDescription?.toString()?.trim().orEmpty()
             for (s in listOf(t, d)) {
-                val sl = s.lowercase()
-                val isJunk = sl.contains("j.a.r.v.i.s") || sl.contains("פעיל ברקע") || sl.contains("הסבר מסך") ||
+                val sl = s.lowercase().trim()
+                val isJunk = sl in uiJunkExact ||
+                    sl.contains("j.a.r.v.i.s") || sl.contains("פעיל ברקע") || sl.contains("הסבר מסך") ||
                     sl.contains("bluetooth") || sl.contains("wi-fi") || sl.contains("wifi") ||
                     sl.contains("סוללה") || sl.contains("חיסכון") || sl.contains("ניקוי הכול") ||
-                    sl.contains("לייק") || sl.contains("תגובה") || sl.contains("שיתוף") ||
-                    s.equals("Like", true) || s.equals("Comment", true) || s.equals("Share", true) ||
+                    sl.contains("עמוד הבית") || sl.contains("תיבת דואר") || sl.contains("העלה סרטון") ||
+                    sl.startsWith("לייק") || sl.startsWith("תגובה") || sl.startsWith("שיתוף") ||
+                    s.matches(Regex("^[0-9,.]+[KkMm]?$")) ||
                     s.matches(Regex("^[0-9]{1,3}%[.]?$"))
                 if (s.length in 3..140 && !isJunk) {
-                    collected.add(s)
+                    if (isMusicNode || sl.contains("♫") || sl.contains("🎵") || sl.contains("🎶") ||
+                        sl.contains("צליל מקורי") || sl.contains("original sound") || sl.contains("סאונד")
+                    ) {
+                        musicIdHits.add(s)
+                    } else if (s.length >= 6) {
+                        captionHits.add(s)
+                    }
                 }
             }
             for (i in 0 until node.childCount) {
                 node.getChild(i)?.let { queue.add(it) }
             }
         }
-        if (collected.isEmpty()) return ""
-        val prioritized = collected.filter {
-            it.contains("♫") || it.contains("🎵") || it.contains("🎶") ||
-                it.contains("צליל מקורי") || it.contains("original sound", true) ||
-                it.contains(" - ") || it.contains("שיר") || it.contains("music", true)
+        if (musicIdHits.isNotEmpty()) {
+            return musicIdHits.take(4).joinToString(" | ").take(320)
         }
-        val picks = if (prioritized.isNotEmpty()) prioritized.take(6) else collected.toList().takeLast(8)
-        return picks.joinToString(" | ").take(400)
+        val dashOrArtist = captionHits.filter { it.contains(" - ") || it.contains("שיר") || it.contains("music", true) }
+        if (dashOrArtist.isNotEmpty()) {
+            return dashOrArtist.take(3).joinToString(" | ").take(320)
+        }
+        return ""
     }
 
     fun extractActiveVideoSongHint(): String {
