@@ -173,7 +173,6 @@ class VoiceManager(context: Context) {
                     activeFocusRequest = null
                 } catch (_: Throwable) {}
             }
-            ensureMicReady(appContext)
             onDone?.invoke()
         }
         onSpeakDoneCallback = wrappedDone
@@ -360,7 +359,7 @@ class VoiceManager(context: Context) {
         routeToExternalSpeaker()
         tts?.setPitch(prefs.voicePitch)
         if (ttsReady) {
-            if (prefs.forceExternalSpeaker && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            if (prefs.forceExternalSpeaker && isBluetoothHeadsetConnected(appContext) && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                 try {
                     val outFile = File(appContext.cacheDir, "tts_spk_${System.currentTimeMillis()}.wav")
                     val cb = { onDone?.invoke(); Unit }
@@ -457,7 +456,7 @@ class VoiceManager(context: Context) {
                         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                if (prefs.forceExternalSpeaker && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                if (prefs.forceExternalSpeaker && isBluetoothHeadsetConnected(appContext) && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                     val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                     findBuiltInSpeaker(am)?.let { setPreferredDevice(it) }
                 }

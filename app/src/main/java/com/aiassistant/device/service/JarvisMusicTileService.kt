@@ -22,6 +22,8 @@ class JarvisMusicTileService : TileService() {
         syncTile()
     }
 
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     override fun onClick() {
         super.onClick()
         if (!InternalMusicPlayer.isPlayingNow) {
@@ -29,6 +31,6 @@ class JarvisMusicTileService : TileService() {
         } else {
             InternalMusicPlayer.stop(this)
         }
-        syncTile()
+        mainHandler.post { syncTile() }
     }
 }

@@ -244,7 +244,11 @@ class JarvisOverlayService : Service() {
             setInputVisible(inputBar.visibility != View.VISIBLE)
         }
         attachDrag(musicBtn) {
-            com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(applicationContext)
+            if (com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow) {
+                com.aiassistant.device.tools.InternalMusicPlayer.stop(applicationContext)
+            } else {
+                com.aiassistant.device.tools.InternalMusicPlayer.playShuffle(applicationContext)
+            }
         }
         attachDrag(shazamBtn) {
             val shazamIntent = Intent(applicationContext, MainActivity::class.java).apply {

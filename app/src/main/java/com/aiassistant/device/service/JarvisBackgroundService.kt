@@ -419,7 +419,7 @@ class JarvisBackgroundService : Service() {
                     }
                     val spoken = listenOnceViaSpeechRecognizer().trim()
                     if (spoken.isBlank() || isForegroundMicBusy || VoiceManager.isSpeaking) {
-                        delay(450)
+                        delay(1400)
                         continue
                     }
                     val instantReply = tryExecuteInstantCommand(spoken)
@@ -650,7 +650,6 @@ class JarvisBackgroundService : Service() {
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
-                com.aiassistant.device.voice.VoiceManager.ensureMicReady(applicationContext)
                 sr.startListening(intent)
             } catch (_: Throwable) {
                 if (!deferred.isCompleted) deferred.complete("")

@@ -22,6 +22,9 @@ class AssistantAccessibilityService : AccessibilityService() {
 
     private val cornerViews = mutableListOf<android.view.View>()
     private var lastCornerTriggerMs = 0L
+    @Volatile private var lastVideoSongHint: String = ""
+    @Volatile private var lastVideoSongHintMs: Long = 0L
+    @Volatile private var lastVideoHintCheckMs: Long = 0L
     private val serviceBgScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private var bgShazamJob: kotlinx.coroutines.Job? = null
     private var bgVoiceMgr: com.aiassistant.device.voice.VoiceManager? = null
@@ -416,6 +419,20 @@ class AssistantAccessibilityService : AccessibilityService() {
         }
         // Lightweight 0ms Auto-Ad-Skipper across all apps (throttled every 600ms)
         val now = System.currentTimeMillis()
+        val lowPkg = pkg.lowercase()
+        val isVideoApp = lowPkg.contains("musically") || lowPkg.contains("trill") || lowPkg.contains("tiktok") ||
+            lowPkg.contains("instagram") || lowPkg.contains("youtube") || lowPkg.contains("facebook")
+        if (isVideoApp && now - lastVideoHintCheckMs >= 1500L) {
+            lastVideoHintCheckMs = now
+            val liveRoot = rootInActiveWindow
+            if (liveRoot != null) {
+                val hint = extractSongHintFromNode(liveRoot)
+                if (hint.isNotBlank()) {
+                    lastVideoSongHint = hint
+                    lastVideoSongHintMs = now
+                }
+            }
+        }
         if (pkg !in setOf("com.aiassistant.device", "com.android.settings", "com.google.android.apps.bard", "com.termux") && !pkg.contains("inputmethod") && now - lastAdCheckMs >= 600L) {
             lastAdCheckMs = now
             trySkipAd(pkg)
@@ -560,17 +577,12 @@ class AssistantAccessibilityService : AccessibilityService() {
 
     fun getActivePackage(): String = rootInActiveWindow?.packageName?.toString().orEmpty()
 
-    fun extractActiveVideoSongHint(): String {
-        val root = rootInActiveWindow ?: return ""
-        val pkg = root.packageName?.toString()?.lowercase().orEmpty()
-        val isVideoApp = pkg.contains("musically") || pkg.contains("trill") || pkg.contains("tiktok") ||
-            pkg.contains("instagram") || pkg.contains("youtube") || pkg.contains("facebook")
-        if (!isVideoApp) return ""
+    private fun extractSongHintFromNode(root: AccessibilityNodeInfo): String {
         val collected = LinkedHashSet<String>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
-        while (queue.isNotEmpty() && visited < 160) {
+        while (queue.isNotEmpty() && visited < 220) {
             val node = queue.removeFirst()
             visited++
             val t = node.text?.toString()?.trim().orEmpty()
@@ -593,8 +605,46 @@ class AssistantAccessibilityService : AccessibilityService() {
                 it.contains("צליל מקורי") || it.contains("original sound", true) ||
                 it.contains(" - ") || it.contains("שיר") || it.contains("music", true)
         }
-        val picks = if (prioritized.isNotEmpty()) prioritized.take(5) else collected.toList().takeLast(6)
+        val picks = if (prioritized.isNotEmpty()) prioritized.take(6) else collected.toList().takeLast(8)
         return picks.joinToString(" | ").take(400)
+    }
+
+    fun extractActiveVideoSongHint(): String {
+        try {
+            val allWindows = windows.orEmpty()
+            for (w in allWindows) {
+                val r = w.root ?: continue
+                val pkg = r.packageName?.toString()?.lowercase().orEmpty()
+                val isVideoApp = pkg.contains("musically") || pkg.contains("trill") || pkg.contains("tiktok") ||
+                    pkg.contains("instagram") || pkg.contains("youtube") || pkg.contains("facebook")
+                if (isVideoApp) {
+                    val hint = extractSongHintFromNode(r)
+                    if (hint.isNotBlank()) {
+                        lastVideoSongHint = hint
+                        lastVideoSongHintMs = System.currentTimeMillis()
+                        return hint
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        val root = rootInActiveWindow
+        if (root != null) {
+            val pkg = root.packageName?.toString()?.lowercase().orEmpty()
+            val isVideoApp = pkg.contains("musically") || pkg.contains("trill") || pkg.contains("tiktok") ||
+                pkg.contains("instagram") || pkg.contains("youtube") || pkg.contains("facebook")
+            if (isVideoApp) {
+                val hint = extractSongHintFromNode(root)
+                if (hint.isNotBlank()) {
+                    lastVideoSongHint = hint
+                    lastVideoSongHintMs = System.currentTimeMillis()
+                    return hint
+                }
+            }
+        }
+        if (lastVideoSongHint.isNotBlank() && System.currentTimeMillis() - lastVideoSongHintMs < 90_000L) {
+            return lastVideoSongHint
+        }
+        return ""
     }
 
     fun hasEditableField(): Boolean {
