@@ -422,10 +422,11 @@ class AssistantAccessibilityService : AccessibilityService() {
         val lowPkg = pkg.lowercase()
         val isVideoApp = lowPkg.contains("musically") || lowPkg.contains("trill") || lowPkg.contains("tiktok") ||
             lowPkg.contains("instagram") || lowPkg.contains("youtube") || lowPkg.contains("facebook")
-        if (isVideoApp && now - lastVideoHintCheckMs >= 1500L) {
+        if (isVideoApp && now - lastVideoHintCheckMs >= 1200L) {
             lastVideoHintCheckMs = now
             val liveRoot = rootInActiveWindow
-            if (liveRoot != null) {
+            val rootPkg = liveRoot?.packageName?.toString()?.lowercase().orEmpty()
+            if (liveRoot != null && rootPkg == lowPkg && !rootPkg.contains("systemui") && !rootPkg.contains("aiassistant")) {
                 val hint = extractSongHintFromNode(liveRoot)
                 if (hint.isNotBlank()) {
                     lastVideoSongHint = hint
@@ -578,6 +579,8 @@ class AssistantAccessibilityService : AccessibilityService() {
     fun getActivePackage(): String = rootInActiveWindow?.packageName?.toString().orEmpty()
 
     private fun extractSongHintFromNode(root: AccessibilityNodeInfo): String {
+        val rootPkg = root.packageName?.toString()?.lowercase().orEmpty()
+        if (rootPkg.contains("systemui") || rootPkg.contains("aiassistant") || rootPkg.contains("launcher")) return ""
         val collected = LinkedHashSet<String>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
@@ -585,13 +588,19 @@ class AssistantAccessibilityService : AccessibilityService() {
         while (queue.isNotEmpty() && visited < 220) {
             val node = queue.removeFirst()
             visited++
+            val nPkg = node.packageName?.toString()?.lowercase().orEmpty()
+            if (nPkg.contains("systemui") || nPkg.contains("aiassistant")) continue
             val t = node.text?.toString()?.trim().orEmpty()
             val d = node.contentDescription?.toString()?.trim().orEmpty()
             for (s in listOf(t, d)) {
-                if (s.length in 3..140 &&
-                    !s.equals("Like", true) && !s.equals("Comment", true) && !s.equals("Share", true) &&
-                    !s.contains("לייק") && !s.contains("תגובה") && !s.contains("שיתוף")
-                ) {
+                val sl = s.lowercase()
+                val isJunk = sl.contains("j.a.r.v.i.s") || sl.contains("פעיל ברקע") || sl.contains("הסבר מסך") ||
+                    sl.contains("bluetooth") || sl.contains("wi-fi") || sl.contains("wifi") ||
+                    sl.contains("סוללה") || sl.contains("חיסכון") || sl.contains("ניקוי הכול") ||
+                    sl.contains("לייק") || sl.contains("תגובה") || sl.contains("שיתוף") ||
+                    s.equals("Like", true) || s.equals("Comment", true) || s.equals("Share", true) ||
+                    s.matches(Regex("^[0-9]{1,3}%[.]?$"))
+                if (s.length in 3..140 && !isJunk) {
                     collected.add(s)
                 }
             }

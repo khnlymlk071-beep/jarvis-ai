@@ -417,10 +417,12 @@ class VoiceManager(context: Context) {
                 prefs.forceExternalSpeaker = true
             }
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            val curVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
-            val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
-            if (curVol <= 1 && maxVol > 2) {
-                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (maxVol * 0.75).toInt(), 0)
+            if (forceSpeaker) {
+                val curVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+                val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                if (curVol <= 1 && maxVol > 2) {
+                    am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (maxVol * 0.75).toInt(), 0)
+                }
             }
             val needDuck = com.aiassistant.device.tools.InternalMusicPlayer.isPlayingNow
             if (needDuck && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {

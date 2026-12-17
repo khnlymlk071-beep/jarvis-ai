@@ -1748,10 +1748,26 @@ private suspend fun calculateSmartRoute(
     }
     val profile = if (isWalking) "foot" else "driving"
     try {
-        val url = "https://router.project-osrm.org/route/v1/$profile/${start.second},${start.first};${end.second},${end.first}?overview=full&geometries=geojson&steps=true"
-        val body = mapHttpClient.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
-        val json = JSONObject(body)
-        val route = json.optJSONArray("routes")?.optJSONObject(0)
+        val urls = if (isWalking) {
+            listOf(
+                "https://routing.openstreetmap.de/routed-foot/route/v1/foot/${start.second},${start.first};${end.second},${end.first}?overview=full&geometries=geojson&steps=true",
+                "https://router.project-osrm.org/route/v1/foot/${start.second},${start.first};${end.second},${end.first}?overview=full&geometries=geojson&steps=true"
+            )
+        } else {
+            listOf(
+                "https://router.project-osrm.org/route/v1/$profile/${start.second},${start.first};${end.second},${end.first}?overview=full&geometries=geojson&steps=true"
+            )
+        }
+        var route: JSONObject? = null
+        for (u in urls) {
+            val b = try {
+                mapHttpClient.newCall(Request.Builder().url(u).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            } catch (_: Throwable) { "" }
+            if (b.isNotBlank()) {
+                val r0 = try { JSONObject(b).optJSONArray("routes")?.optJSONObject(0) } catch (_: Throwable) { null }
+                if (r0 != null) { route = r0; break }
+            }
+        }
         if (route != null) {
             val coords = route.optJSONObject("geometry")?.optJSONArray("coordinates")
             val poly = mutableListOf<Pair<Double, Double>>()
@@ -2213,7 +2229,7 @@ private fun fetchClosestStopsForLineDirection(
         data class StopGeo(val lat: Double, val lon: Double, val code: String, val name: String)
         val nearbyGeoMap = HashMap<Long, StopGeo>()
         try {
-            val nearUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${lat - 0.03}&lat__less=${lat + 0.03}&lon__greater=${lon - 0.03}&lon__less=${lon + 0.03}&limit=1000"
+            val nearUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${lat - 0.009}&lat__less=${lat + 0.009}&lon__greater=${lon - 0.009}&lon__less=${lon + 0.009}&limit=1000"
             val nearBody = busHttpClient.newCall(Request.Builder().url(nearUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
             if (nearBody.trim().startsWith("[")) {
                 val nArr = JSONArray(nearBody)
@@ -2308,7 +2324,7 @@ private fun fetchClosestStopsForLineDirection(
             if (candidateStops.size > bestRouteStops.size) {
                 bestRouteStops = candidateStops
             }
-            if (bestRouteStops.size >= 3) break
+            if (bestRouteStops.size >= 15) break
         }
         if (bestRouteStops.isEmpty() && nearbyGeoMap.isNotEmpty()) {
             bestRouteStops = nearbyGeoMap.entries.mapNotNull { (id, g) ->

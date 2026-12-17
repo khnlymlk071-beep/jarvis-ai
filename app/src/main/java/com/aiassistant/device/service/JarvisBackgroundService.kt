@@ -411,9 +411,14 @@ class JarvisBackgroundService : Service() {
                 if (hasSr) {
                     VoiceProfileManager.forceReleaseSharedRecorder()
                     if (System.currentTimeMillis() >= awakeUntilMs) {
+                        val amCheck = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                        if (amCheck.isMusicActive && !VoiceManager.isBluetoothHeadsetConnected(this@JarvisBackgroundService)) {
+                            delay(900)
+                            continue
+                        }
                         val heardSpeech = waitForSpeechOnset()
                         if (!heardSpeech || !isActive || isForegroundMicBusy || VoiceManager.isSpeaking) {
-                            delay(220)
+                            delay(350)
                             continue
                         }
                     }
@@ -490,7 +495,11 @@ class JarvisBackgroundService : Service() {
                             kotlinx.coroutines.withTimeoutOrNull(6_000L) { done.await() }
                         }
                     }
-                    delay(100)
+                    if (!hasWake && System.currentTimeMillis() >= awakeUntilMs) {
+                        delay(2500)
+                    } else {
+                        delay(150)
+                    }
                 } else {
                     val samples = try {
                         voiceProfile.recordUtteranceWithVad(

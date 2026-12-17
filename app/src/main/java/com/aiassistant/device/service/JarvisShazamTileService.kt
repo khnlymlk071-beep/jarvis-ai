@@ -136,7 +136,10 @@ class JarvisShazamTileService : TileService() {
                 if (knownTitle.isBlank()) {
                     try {
                         val hint = AssistantAccessibilityService.instance?.extractActiveVideoSongHint().orEmpty()
-                        if (hint.isNotBlank()) knownTitle = hint
+                        val hl = hint.lowercase()
+                        if (hint.isNotBlank() && !hl.contains("j.a.r.v.i.s") && !hl.contains("פעיל ברקע") && !hl.contains("bluetooth") && !hl.contains("wi-fi")) {
+                            knownTitle = hint
+                        }
                     } catch (_: Throwable) {}
                 }
                 var ytUrl = ""
