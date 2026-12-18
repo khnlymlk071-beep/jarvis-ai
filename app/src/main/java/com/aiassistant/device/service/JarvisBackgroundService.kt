@@ -399,9 +399,14 @@ class JarvisBackgroundService : Service() {
             while (isActive) {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                 val bm = getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
-                val shouldListenNow = pm.isInteractive || bm.isCharging || VoiceManager.isBluetoothHeadsetConnected(this@JarvisBackgroundService)
+                val bgEnabled = prefs.runWhenScreenOff
+                val shouldListenNow = bgEnabled && (pm.isInteractive || bm.isCharging || VoiceManager.isBluetoothHeadsetConnected(this@JarvisBackgroundService))
                 if (!shouldListenNow || isForegroundMicBusy || VoiceManager.isSpeaking) {
                     if (isForegroundMicBusy || !shouldListenNow) VoiceProfileManager.forceReleaseSharedRecorder()
+                    if (!bgEnabled) {
+                        stopSelf()
+                        break
+                    }
                     delay(if (!shouldListenNow) 1200 else 180)
                     continue
                 }

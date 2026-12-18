@@ -2253,7 +2253,7 @@ private fun fetchClosestStopsForLineDirection(
                     .map { (id, g) -> Triple(id, g, haversineMeters(lat, lon, g.lat, g.lon)) }
                     .filter { it.second.code.isNotBlank() && it.third <= 1200 }
                     .sortedBy { it.third }
-                    .take(10)
+                    .take(18)
                 val curlHits = mutableListOf<BusStopCandidate>()
                 for ((id, g, d) in sortedNearby) {
                     val req = Request.Builder()
@@ -2269,6 +2269,8 @@ private fun fetchClosestStopsForLineDirection(
                     for (vi in 0 until visits.length()) {
                         val v = visits.optJSONObject(vi) ?: continue
                         val ln = v.optString("line_name", "").trim()
+                            .ifBlank { v.optString("line", "").trim() }
+                            .ifBlank { v.optString("published_line_name", "").trim() }
                         if (ln.equals(targetLine, ignoreCase = true)) {
                             curlHits.add(BusStopCandidate(id, g.code, g.name, g.lat, g.lon, d, 0))
                             break
@@ -2398,8 +2400,13 @@ private fun fetchNext3BusesAtSpecificStop(
                     val liveList = mutableListOf<Pair<String, Int>>()
                     for (vi in 0 until visits.length()) {
                         val v = visits.optJSONObject(vi) ?: continue
-                        if (!v.optString("line_name", "").trim().equals(cleanLine, ignoreCase = true)) continue
+                        val ln = v.optString("line_name", "").trim()
+                            .ifBlank { v.optString("line", "").trim() }
+                            .ifBlank { v.optString("published_line_name", "").trim() }
+                        if (!ln.equals(cleanLine, ignoreCase = true)) continue
                         val etaIso = v.optString("eta", "").trim()
+                            .ifBlank { v.optString("expected_arrival_time", "").trim() }
+                            .ifBlank { v.optString("aimed_arrival_time", "").trim() }
                         val etaMins = parseIsoTimeMinutes(etaIso) ?: continue
                         var waitM = etaMins - nowMinsLive
                         if (waitM < -60) waitM += 1440

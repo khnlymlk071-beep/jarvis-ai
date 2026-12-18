@@ -584,6 +584,8 @@ class AssistantAccessibilityService : AccessibilityService() {
         val uiJunkExact = setOf(
             "בית", "חברים", "יצירה", "תיבת דואר נכנס", "פרופיל", "חיפוש", "קהילה", "במעקב", "עבורך",
             "מועדפים", "שמורים", "לייק", "תגובות", "שיתוף", "הוסף", "עקוב", "שידור חי",
+            "סרטון", "סרטון חדש", "סרטונים", "שיר", "מוזיקה", "צליל", "סאונד", "הפעלה", "השהיה", "עצירה",
+            "video", "videos", "clip", "reel", "short", "song", "sound", "audio", "music", "play", "pause",
             "home", "friends", "create", "inbox", "profile", "search", "community", "following", "for you",
             "like", "comment", "comments", "share", "follow", "live", "shop", "discover", "reels", "shorts"
         )
