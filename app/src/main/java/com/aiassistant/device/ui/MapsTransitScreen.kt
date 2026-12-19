@@ -863,6 +863,44 @@ fun MapsTransitScreen(
                                     }
                                 }
                                 2 -> {
+                                    var nearbyAllStops by remember { mutableStateOf<List<BusStopCandidate>>(emptyList()) }
+                                    var nearbyLoading by remember { mutableStateOf(false) }
+                                    var selectedNearbyStop by remember { mutableStateOf<BusStopCandidate?>(null) }
+                                    Button(
+                                        onClick = {
+                                            nearbyLoading = true
+                                            busResult = "מאתר את התחנות הפיזיות הכי קרובות אליך..."
+                                            scope.launch(Dispatchers.IO) {
+                                                val list = fetchPhysicalNearbyStops(userLat, userLon)
+                                                withContext(Dispatchers.Main) {
+                                                    nearbyLoading = false
+                                                    nearbyAllStops = list
+                                                    busResult = if (list.isEmpty()) "לא נמצאו תחנות ברדיוס קרוב (בדוק מיקום/שמור מרכז במפה)." else "בחר תחנה כדי לראות את כל הקווים המגיעים בזמן אמת:"
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text(if (nearbyLoading) "מאתר תחנות..." else "📍 תחנות קרובות אליך (כמו אוטובוס קרוב)") }
+                                    if (nearbyAllStops.isNotEmpty()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            nearbyAllStops.forEachIndexed { idx, st ->
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        selectedNearbyStop = st
+                                                        busResult = "טוען את כל הקווים בזמן אמת בתחנה ${st.stopName} (מס' ${st.stopCode})..."
+                                                        scope.launch(Dispatchers.IO) {
+                                                            val liveTxt = fetchAllLiveBusesAtStop(st)
+                                                            withContext(Dispatchers.Main) {
+                                                                busResult = liveTxt
+                                                                destPin = st.lat to st.lon
+                                                            }
+                                                        }
+                                                    },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) { Text("${idx + 1}. ${st.stopName} • תחנה ${st.stopCode} (${st.distMeters} מ')", maxLines = 2) }
+                                            }
+                                        }
+                                    }
                                     OutlinedTextField(
                                         value = busLineText,
                                         onValueChange = { busLineText = it },
@@ -2219,6 +2257,80 @@ private fun fetchNearestStopAndNext3Buses(
     }
 }
 
+
+private fun fetchPhysicalNearbyStops(lat: Double, lon: Double): List<BusStopCandidate> {
+    return try {
+        val nearUrl = "https://open-bus-stride-api.hasadna.org.il/gtfs_stops/list?lat__greater=${lat - 0.008}&lat__less=${lat + 0.008}&lon__greater=${lon - 0.008}&lon__less=${lon + 0.008}&limit=1000"
+        val body = busHttpClient.newCall(Request.Builder().url(nearUrl).build()).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        if (!body.trim().startsWith("[")) return emptyList()
+        val arr = JSONArray(body)
+        val out = mutableListOf<BusStopCandidate>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optLong("id", -1L)
+            val sLat = o.optDouble("lat", Double.NaN)
+            val sLon = o.optDouble("lon", Double.NaN)
+            val code = o.optString("code", "").trim()
+            val name = o.optString("name", "תחנה").trim()
+            if (id > 0 && code.isNotBlank() && !sLat.isNaN() && !sLon.isNaN()) {
+                val d = haversineMeters(lat, lon, sLat, sLon)
+                out.add(BusStopCandidate(id, code, name, sLat, sLon, d, 0))
+            }
+        }
+        out.sortedBy { it.distMeters }.distinctBy { it.stopCode }.take(5)
+    } catch (_: Throwable) {
+        emptyList()
+    }
+}
+
+private fun fetchAllLiveBusesAtStop(stop: BusStopCandidate): String {
+    return try {
+        val req = Request.Builder()
+            .url("https://curlbus.app/${stop.stopCode}")
+            .header("Accept", "application/json")
+            .build()
+        val body = busHttpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        if (!body.trim().startsWith("{")) return "לא התקבלו נתוני זמן אמת לתחנה ${stop.stopCode}."
+        val root = JSONObject(body)
+        val visits = root.optJSONObject("visits")?.optJSONArray(stop.stopCode) ?: JSONArray()
+        val nowCal = Calendar.getInstance()
+        val nowMins = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        data class LiveRow(val line: String, val dest: String, val waitM: Int, val hhmm: String)
+        val rows = mutableListOf<LiveRow>()
+        for (i in 0 until visits.length()) {
+            val v = visits.optJSONObject(i) ?: continue
+            val line = v.optString("line_name", "").trim()
+                .ifBlank { v.optString("line", "").trim() }
+                .ifBlank { v.optString("published_line_name", "").trim() }
+            if (line.isBlank()) continue
+            val etaIso = v.optString("eta", "").trim()
+                .ifBlank { v.optString("expected_arrival_time", "").trim() }
+                .ifBlank { v.optString("aimed_arrival_time", "").trim() }
+            val etaMins = parseIsoTimeMinutes(etaIso) ?: continue
+            var waitM = etaMins - nowMins
+            if (waitM < -60) waitM += 1440
+            if (waitM < 0) waitM = 0
+            val dest = v.optString("static_info", "").trim().ifBlank { v.optString("destination", "").trim() }
+            rows.add(LiveRow(line, dest, waitM, formatMinutesAsHhMm(etaMins)))
+        }
+        buildString {
+            appendLine("תחנה: ${stop.stopName} (מס' ${stop.stopCode} • ${stop.distMeters} מ')")
+            appendLine()
+            if (rows.isEmpty()) {
+                appendLine("אין כרגע אוטובוסים משודרים בזמן אמת בתחנה זו.")
+            } else {
+                appendLine("הקווים הקרובים בזמן אמת (GPS):")
+                rows.sortedBy { it.waitM }.take(12).forEach { r ->
+                    val etaTxt = if (r.waitM == 0) "עכשיו" else "${r.waitM} דק'"
+                    val dSuffix = if (r.dest.isNotBlank()) " • ${r.dest}" else ""
+                    appendLine("• קו ${r.line} — $etaTxt (${r.hhmm})$dSuffix")
+                }
+            }
+        }.trim()
+    } catch (_: Throwable) {
+        "שגיאה בקבלת זמני אמת לתחנה ${stop.stopCode}."
+    }
+}
 
 private fun fetchClosestStopsForLineDirection(
     lat: Double,

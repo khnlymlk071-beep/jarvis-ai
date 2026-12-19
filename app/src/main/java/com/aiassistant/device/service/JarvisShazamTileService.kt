@@ -161,12 +161,29 @@ class JarvisShazamTileService : TileService() {
                         }
                         return@launch
                     }
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(this@JarvisShazamTileService, "🎵 שזם מאזין...", Toast.LENGTH_SHORT).show()
+                    var internalWav: String? = null
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        if (!ShazamAudioCaptureManager.hasGrant()) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(this@JarvisShazamTileService, "אשר פעם אחת גישה לשמע הפנימי כדי ששזם יזהה מטיקטוק/אוזניות", Toast.LENGTH_LONG).show()
+                                updateTileUi(false, "אשר שמע")
+                            }
+                            ShazamAudioCaptureManager.requestGrant(this@JarvisShazamTileService)
+                            return@launch
+                        }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(this@JarvisShazamTileService, "🎵 שזם מאזין לשמע הפנימי...", Toast.LENGTH_SHORT).show()
+                        }
+                        internalWav = ShazamAudioCaptureManager.captureInternalAudioWavBase64(this@JarvisShazamTileService, 5500)
+                    }
+                    if (internalWav == null) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(this@JarvisShazamTileService, "🎵 שזם מאזין...", Toast.LENGTH_SHORT).show()
+                        }
                     }
                     JarvisBackgroundService.isForegroundMicBusy = true
                     VoiceProfileManager.forceReleaseSharedRecorder()
-                    val wavB64 = try {
+                    val wavB64 = internalWav ?: try {
                         val sr = 16000
                         val durMs = 6000
                         val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(4096)
