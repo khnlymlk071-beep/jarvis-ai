@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">J.A.R.V.I.S. AI</string>
+    <string name="accessibility_service_label">J.A.R.V.I.S. Screen Control</string>
+    <string name="accessibility_service_description">Allows J.A.R.V.I.S. to read screen elements, tap, swipe, type text, and navigate apps on your behalf.</string>
+    <string name="notification_listener_label">J.A.R.V.I.S. Notification Reader</string>
+</resources>

@@ -1,0 +1,41 @@
+name: Build J.A.R.V.I.S. APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Download Offline Vosk Wake-Word Model
+        run: |
+          mkdir -p app/src/main/assets
+          curl -sSL -o /tmp/vosk.zip https://alphacephei.com/kaldi/models/vosk-model-small-en-us-0.15.zip
+          unzip -q -o /tmp/vosk.zip -d /tmp/vosk_ext
+          rm -rf app/src/main/assets/vosk-model
+          mv /tmp/vosk_ext/vosk-model-small-en-us-0.15 app/src/main/assets/vosk-model
+          echo "vosk-en-us-0.15" > app/src/main/assets/vosk-model/uuid
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-ai-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
